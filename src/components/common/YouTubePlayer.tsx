@@ -45,6 +45,7 @@ interface YouTubePlayerProps {
   onPlayingStateChange?: (isPlaying: boolean) => void;
   onPress?: () => void | Promise<void>;
   webFillContainer?: boolean;
+  hideWebCaptions?: boolean;
   webCropToFill?: boolean;
   webCropMode?: "responsive" | "narrow";
 }
@@ -59,6 +60,7 @@ const getWebPlayerHtml = ({
   end,
   playbackSpeed,
   fillContainer,
+  hideCaptions,
   cropToFill,
   cropMode,
 }: {
@@ -69,6 +71,7 @@ const getWebPlayerHtml = ({
   end?: number;
   playbackSpeed: number;
   fillContainer: boolean;
+  hideCaptions: boolean;
   cropToFill: boolean;
   cropMode: "responsive" | "narrow";
 }) => {
@@ -80,6 +83,7 @@ const getWebPlayerHtml = ({
     end,
     playbackSpeed,
     fillContainer,
+    hideCaptions,
     cropToFill,
     cropMode,
   }).replace(/</g, "\\u003c");
@@ -188,6 +192,16 @@ const getWebPlayerHtml = ({
         postToApp({ type: "YT_PLAYING_STATE", isPlaying: !!isPlaying });
       }
 
+      // YouTube can load a caption track after the player is ready.
+      function hideCaptions() {
+        if (!config.hideCaptions) return;
+        try {
+          player.setOption("captions", "track", {});
+        } catch (error) {
+          // Some embeds do not expose caption controls.
+        }
+      }
+
       function togglePlayback() {
         if (!player || typeof player.getPlayerState !== "function") return;
         const state = player.getPlayerState();
@@ -215,7 +229,9 @@ const getWebPlayerHtml = ({
             start: Math.max(0, Math.floor(clipStart)),
           },
           events: {
+            onApiChange: hideCaptions,
             onReady: function () {
+              hideCaptions();
               try {
                 player.setPlaybackRate(Number(config.playbackSpeed) || 1);
                 if (config.muted) player.mute();
@@ -229,7 +245,10 @@ const getWebPlayerHtml = ({
               postToApp({ type: "YT_ERROR", code: event.data });
             },
             onStateChange: function (event) {
-              if (event.data === 1) postPlayingState(true);
+              if (event.data === 1) {
+                postPlayingState(true);
+                hideCaptions();
+              }
               else if (event.data === 0 || event.data === 2 || event.data === 5) postPlayingState(false);
             },
           },
@@ -270,12 +289,6 @@ const getWebPlayerHtml = ({
       window.addEventListener("message", function (event) {
         handleCommand(event.data);
       });
-
-      document.addEventListener("keydown", function (event) {
-        if (event.code !== "Space" && event.key !== " ") return;
-        event.preventDefault();
-        togglePlayback();
-      });
     </script>
     <script src="https://www.youtube.com/iframe_api"></script>
   </body>
@@ -297,6 +310,7 @@ const YouTubePlayer = forwardRef<YouTubePlayerHandle, YouTubePlayerProps>(
       onPlayingStateChange,
       onPress,
       webFillContainer = false,
+      hideWebCaptions = false,
       webCropToFill = true,
       webCropMode = "responsive",
     } = props;
@@ -305,18 +319,16 @@ const YouTubePlayer = forwardRef<YouTubePlayerHandle, YouTubePlayerProps>(
     const lastTimeRef = useRef<number>(-1);
     const playingRef = useRef<boolean>(false);
     const staleTimerRef = useRef<NodeJS.Timeout | null>(null);
-    const suppressTimePlayingUntilRef = useRef<number>(0);
     const mountedRef = useRef<boolean>(true);
 
-    const handleTimeMessage = (time: number) => {
+    // Native relays only report time. Repeated timestamps indicate a pause.
+    const handleNativeTimeMessage = (time: number) => {
       setTime(time);
-
-      // Detect playing state from time advancing
-      const timeChanged = time !== lastTimeRef.current;
+      const previousTime = lastTimeRef.current;
       lastTimeRef.current = time;
+      if (previousTime < 0 || time === previousTime) return;
 
-      if (timeChanged && !playingRef.current) {
-        if (isWeb && Date.now() < suppressTimePlayingUntilRef.current) return;
+      if (!playingRef.current) {
         playingRef.current = true;
         if (mountedRef.current) onPlayingStateChange?.(true);
       }
@@ -354,13 +366,9 @@ const YouTubePlayer = forwardRef<YouTubePlayerHandle, YouTubePlayerProps>(
               ? JSON.parse(event.data)
               : event.data;
           if (msg.type === "YT_TIME") {
-            handleTimeMessage(msg.time);
+            // A cued or paused web video can report time without playing.
+            setTime(msg.time);
           } else if (msg.type === "YT_PLAYING_STATE") {
-            playingRef.current = !!msg.isPlaying;
-            if (staleTimerRef.current) clearTimeout(staleTimerRef.current);
-            if (!msg.isPlaying) {
-              suppressTimePlayingUntilRef.current = Date.now() + 500;
-            }
             if (mountedRef.current) onPlayingStateChange?.(!!msg.isPlaying);
           }
         } catch {
@@ -480,7 +488,7 @@ const YouTubePlayer = forwardRef<YouTubePlayerHandle, YouTubePlayerProps>(
         clip?.start ? clip.start.toString() : (startTime?.toString() ?? "0"),
       );
       if (clip?.end) params.set("end", clip.end.toString());
-      params.set("controls", "1");
+      params.set("controls", "0");
       params.set("speed", playbackSpeed.toString());
       return `${baseUrl}?${params.toString()}`;
     };
@@ -507,10 +515,11 @@ const YouTubePlayer = forwardRef<YouTubePlayerHandle, YouTubePlayerProps>(
           end: clip?.end,
           playbackSpeed,
           fillContainer: webFillContainer,
+          hideCaptions: hideWebCaptions,
           cropToFill: webCropToFill,
           cropMode: webCropMode,
         }),
-      [refreshKey, webCropMode, webCropToFill, webFillContainer],
+      [refreshKey, webCropMode, webCropToFill, webFillContainer, hideWebCaptions],
     );
 
     if (isWeb) {
@@ -518,6 +527,7 @@ const YouTubePlayer = forwardRef<YouTubePlayerHandle, YouTubePlayerProps>(
         <View style={styles.container}>
           {React.createElement("iframe", {
             ref: webFrameRef,
+            tabIndex: -1,
             key: `${refreshKey}-${webFillContainer ? "full" : "stage"}`,
             srcDoc: webPlayerHtml,
             style: styles.webFrame,
@@ -562,7 +572,7 @@ const YouTubePlayer = forwardRef<YouTubePlayerHandle, YouTubePlayerProps>(
             try {
               const msg = JSON.parse(e.nativeEvent.data);
               if (msg.type === "YT_TIME") {
-                handleTimeMessage(msg.time);
+                handleNativeTimeMessage(msg.time);
               }
             } catch {
               // Ignore non-JSON messages from the embedded page.

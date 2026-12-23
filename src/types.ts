@@ -161,6 +161,7 @@ interface SubSegment {
 
 export interface FocusSentence {
   id?: number;
+  video_view_id: number;
   text: string;
   segment_index: number;
   sentence_index: number;

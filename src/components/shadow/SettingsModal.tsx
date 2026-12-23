@@ -92,12 +92,6 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
   const [editedShowPhrases, setEditedShowPhrases] = useState(
     userSettings.showPhrases,
   );
-  const [editedShowReviewMode, setEditedShowReviewMode] = useState(
-    userSettings.showReviewMode,
-  );
-  const [editedReviewFrequency, setEditedReviewFrequency] = useState(
-    userSettings.reviewFrequency,
-  );
   const [editedSaveMemorizeDifficulty, setEditedSaveMemorizeDifficulty] =
     useState(userSettings.saveMemorizeDifficulty);
   const [editedDefaultMemorizeDifficulty, setEditedDefaultMemorizeDifficulty] =
@@ -139,8 +133,6 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
       showPhrases: editedShowPhrases,
       saveMemorizeDifficulty: editedSaveMemorizeDifficulty,
       defaultMemorizeDifficulty: editedDefaultMemorizeDifficulty,
-      showReviewMode: editedShowReviewMode,
-      reviewFrequency: editedReviewFrequency,
       autoSelectDifficulty: editedAutoSelectDifficulty,
       autoSelectDifficultyLevel: editedAutoSelectDifficultyLevel,
     };
@@ -148,8 +140,6 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     onSaveRef.current(newSettings);
   }, [
     editedRecordSpeed,
-    editedShowReviewMode,
-    editedReviewFrequency,
     muteVideoWhenRecording,
     editedShowWordsHints,
     editedShowCharacters,
@@ -181,51 +171,6 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
               label="Recording Speed"
             />
           </View>
-          <View style={styles.cardDivider} />
-          <SettingRow
-            label="Show Review Popups?"
-            value={editedShowReviewMode}
-            onToggle={setEditedShowReviewMode}
-            isLast={!editedShowReviewMode}
-          />
-          {editedShowReviewMode && (
-            <>
-              <View style={styles.cardDivider} />
-              <View style={styles.frequencyRow}>
-                <Text style={rowStyles.label}>Review Popup Frequency</Text>
-                <View style={styles.frequencyControls}>
-                  <TouchableOpacity
-                    style={styles.frequencyButton}
-                    onPress={() =>
-                      setEditedReviewFrequency(
-                        Math.max(1, editedReviewFrequency - 1),
-                      )
-                    }
-                    disabled={editedReviewFrequency <= 1}
-                  >
-                    <Text style={styles.frequencyButtonText}>-</Text>
-                  </TouchableOpacity>
-                  <Text style={styles.frequencyValue}>
-                    {editedReviewFrequency}
-                  </Text>
-                  <TouchableOpacity
-                    style={styles.frequencyButton}
-                    onPress={() =>
-                      setEditedReviewFrequency(
-                        Math.min(10, editedReviewFrequency + 1),
-                      )
-                    }
-                    disabled={editedReviewFrequency >= 10}
-                  >
-                    <Text style={styles.frequencyButtonText}>+</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-              <Text style={styles.frequencyHint}>
-                Review every {editedReviewFrequency} segments
-              </Text>
-            </>
-          )}
         </View>
 
         {/* Transcript */}

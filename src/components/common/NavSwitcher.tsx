@@ -96,13 +96,16 @@ const NavSwitcher: React.FC<NavSwitcherProps> = ({
     }
   };
 
-  const navIconSize = compact ? 18 : 24;
+  const navIconSize = compact ? 20 : 24;
+  const arrowColor = "#4b528f";
 
   return (
     <View style={[styles.navHeader, compact && styles.navHeaderCompact, style]}>
       <View style={[styles.navButtonGroup, styles.navButtonGroupLeft]}>
         {showJumpButton && !jumpIsForward && (
           <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Jump to next practice segment"
             style={[
               styles.navButton,
               compact && styles.navButtonCompact,
@@ -114,11 +117,13 @@ const NavSwitcher: React.FC<NavSwitcherProps> = ({
             <Feather
               name="chevrons-left"
               size={navIconSize}
-              color={navigationDisabled ? "#ccc" : "#007AFF"}
+              color={navigationDisabled ? "#adb3c9" : arrowColor}
             />
           </TouchableOpacity>
         )}
         <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Previous segment"
           style={[
             styles.navButton,
             compact && styles.navButtonCompact,
@@ -130,13 +135,15 @@ const NavSwitcher: React.FC<NavSwitcherProps> = ({
           <MaterialIcons
             name="chevron-left"
             size={navIconSize}
-            color={previousDisabled ? "#ccc" : "#333"}
+            color={previousDisabled ? "#adb3c9" : arrowColor}
           />
         </TouchableOpacity>
       </View>
 
       {hasSearch ? (
         <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Choose segment"
           onPress={() => setIsSearchOpen(true)}
           style={styles.navCenter}
         >
@@ -158,6 +165,8 @@ const NavSwitcher: React.FC<NavSwitcherProps> = ({
 
       <View style={[styles.navButtonGroup, styles.navButtonGroupRight]}>
         <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Next segment"
           style={[
             styles.navButton,
             compact && styles.navButtonCompact,
@@ -169,11 +178,13 @@ const NavSwitcher: React.FC<NavSwitcherProps> = ({
           <MaterialIcons
             name="chevron-right"
             size={navIconSize}
-            color={nextDisabled ? "#ccc" : "#333"}
+            color={nextDisabled ? "#adb3c9" : arrowColor}
           />
         </TouchableOpacity>
         {showJumpButton && jumpIsForward && (
           <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Jump to next practice segment"
             style={[
               styles.navButton,
               compact && styles.navButtonCompact,
@@ -185,7 +196,7 @@ const NavSwitcher: React.FC<NavSwitcherProps> = ({
             <Feather
               name="chevrons-right"
               size={navIconSize}
-              color={navigationDisabled ? "#ccc" : "#007AFF"}
+              color={navigationDisabled ? "#adb3c9" : arrowColor}
             />
           </TouchableOpacity>
         )}
@@ -214,7 +225,8 @@ const styles = StyleSheet.create({
     backgroundColor: "#fafafa",
   },
   navHeaderCompact: {
-    paddingVertical: 30,
+    paddingVertical: 0,
+    gap: 6,
   },
   hiddenSearchIconContainer: {
     padding: 4,
@@ -229,14 +241,14 @@ const styles = StyleSheet.create({
     backgroundColor: "#f0f0f0",
   },
   navButtonCompact: {
-    padding: 6,
-    borderRadius: 6,
+    padding: 7,
+    borderRadius: 17,
+    backgroundColor: "#eceffd",
   },
   navButtonDisabled: {
-    backgroundColor: "#f8f8f8",
+    backgroundColor: "#f5f6fb",
   },
   navButtonGroup: {
-    flex: 1,
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
@@ -248,6 +260,8 @@ const styles = StyleSheet.create({
     justifyContent: "flex-end",
   },
   navCenter: {
+    flexShrink: 1,
+    minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
     gap: 0,

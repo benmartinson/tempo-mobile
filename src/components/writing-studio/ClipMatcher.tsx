@@ -22,6 +22,7 @@ import {
 import type { Sentence } from "../../types";
 import YouTubePlayer from "../common/YouTubePlayer";
 import PlayerControls from "../shadow/PlayerControls";
+import { wordExcerpt } from "./wordExcerpt";
 import type { ClipMatcherController } from "./useClipMatcher";
 
 interface ClipMatcherProps {
@@ -30,6 +31,8 @@ interface ClipMatcherProps {
   resetKey?: string;
   hideSegmentTranscript?: boolean;
   hideClipNavigation?: boolean;
+  examplePlayerHeight?: number;
+  onExamplePlay?: () => void;
   onOpenSelectedVideo: () => void;
   onClearHighlightedWords?: () => void;
   onShowWelcomeHelp?: () => void;
@@ -82,6 +85,8 @@ const ClipMatcher: React.FC<ClipMatcherProps> = (props) => {
     resetKey = "",
     hideSegmentTranscript = false,
     hideClipNavigation = false,
+    examplePlayerHeight,
+    onExamplePlay,
     onOpenSelectedVideo,
     onClearHighlightedWords,
     onShowWelcomeHelp,
@@ -89,32 +94,15 @@ const ClipMatcher: React.FC<ClipMatcherProps> = (props) => {
     onSecondaryOpenOption,
   } = props;
 
-  const segmentTranscript = useMemo(() => {
-    const match = cm.selectedMatch;
-    if (!match) return null;
-
-    const words = match.segmentWords.length
-      ? match.segmentWords
-      : match.segmentText.split(/\s+/).filter(Boolean);
-
-    return words.map((word, index) => {
-      const isHighlighted =
-        match.highlightStartIndex !== null &&
-        match.highlightEndIndex !== null &&
-        index >= match.highlightStartIndex &&
-        index <= match.highlightEndIndex;
-
-      return (
-        <Text
-          key={`${word}-${index}`}
-          style={isHighlighted && styles.segmentTranscriptWordActive}
-        >
-          {word}
-          {index < words.length - 1 ? " " : ""}
-        </Text>
-      );
-    });
-  }, [cm.selectedMatch]);
+  const wordExamples = examplePlayerHeight != null;
+  const [excerptWidth, setExcerptWidth] = useState(320);
+  const excerpt = useMemo(
+    () =>
+      wordExamples && cm.selectedMatch
+        ? wordExcerpt(cm.selectedMatch, cm.selectedMatchPhrase, excerptWidth)
+        : null,
+    [wordExamples, cm.selectedMatch, cm.selectedMatchPhrase, excerptWidth],
+  );
   const [translation, setTranslation] = useState<string | null>(null);
   const [alternateMeanings, setAlternateMeanings] = useState<string[]>([]);
   const [openOptionsVisible, setOpenOptionsVisible] = useState(false);
@@ -169,10 +157,10 @@ const ClipMatcher: React.FC<ClipMatcherProps> = (props) => {
   );
   const shouldShowTranslationContent = Boolean(
     selectedTranslationText &&
-      hasTranslationResult &&
-      (cm.selectedMatch ||
-        (!cm.isSearchingPhrase &&
-          cm.phraseError?.startsWith("No matching clips found"))),
+    hasTranslationResult &&
+    (cm.selectedMatch ||
+      (!cm.isSearchingPhrase &&
+        cm.phraseError?.startsWith("No matching clips found"))),
   );
 
   const chooseOpenSelectedVideo = () => {
@@ -208,7 +196,8 @@ const ClipMatcher: React.FC<ClipMatcherProps> = (props) => {
   }, [resetKey]);
 
   useEffect(() => {
-    if (Platform.OS !== "web" || typeof window === "undefined") return;
+    if (wordExamples || Platform.OS !== "web" || typeof window === "undefined")
+      return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
       const isSpacebar = event.code === "Space" || event.key === " ";
@@ -225,11 +214,11 @@ const ClipMatcher: React.FC<ClipMatcherProps> = (props) => {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [wordExamples]);
 
   useEffect(() => {
     const selectedMatch = selectedMatchRef.current;
-    if (!translationLookupText) {
+    if (wordExamples || !translationLookupText) {
       setTranslation(null);
       setAlternateMeanings([]);
       return;
@@ -272,7 +261,12 @@ const ClipMatcher: React.FC<ClipMatcherProps> = (props) => {
     return () => {
       cancelled = true;
     };
-  }, [hasSelectedMatch, selectedTranslationText, translationLookupText]);
+  }, [
+    hasSelectedMatch,
+    selectedTranslationText,
+    translationLookupText,
+    wordExamples,
+  ]);
 
   const translationContent = shouldShowTranslationContent ? (
     <View style={styles.translationPanel}>
@@ -310,11 +304,17 @@ const ClipMatcher: React.FC<ClipMatcherProps> = (props) => {
   ) : null;
 
   return (
-    <View style={styles.clipColumn}>
-      <View style={styles.videoPane}>
+    <View style={!wordExamples && styles.clipColumn}>
+      <View style={wordExamples ? styles.examplePane : styles.videoPane}>
         {cm.selectedMatch ? (
           <>
-            <View style={styles.playerShell}>
+            <View
+              style={[
+                styles.playerShell,
+                wordExamples && styles.examplePlayer,
+                wordExamples && { height: examplePlayerHeight },
+              ]}
+            >
               <YouTubePlayer
                 ref={cm.playerRef}
                 videoId={cm.selectedMatch.videoId}
@@ -323,13 +323,21 @@ const ClipMatcher: React.FC<ClipMatcherProps> = (props) => {
                 refreshKey={cm.playerRefreshKey}
                 setTime={cm.setPlayerTime}
                 startTime={cm.playerTime}
-                // videoText={cm.selectedMatchPhrase}
-                onPlayingStateChange={cm.setPlayerIsPlaying}
+                hideWebCaptions={wordExamples}
+                onPlayingStateChange={(playing) => {
+                  cm.setPlayerIsPlaying(playing);
+                  if (playing) onExamplePlay?.();
+                }}
                 onPress={cm.toggleMatchPlayback}
-                webCropMode="narrow"
+                webCropMode={wordExamples ? "responsive" : "narrow"}
               />
             </View>
-            <View style={styles.matchTitleRow}>
+            <View
+              style={[
+                styles.matchTitleRow,
+                wordExamples && styles.exampleInset,
+              ]}
+            >
               <View style={styles.matchTitleTextGroup}>
                 <Text style={styles.matchTitle} numberOfLines={1}>
                   {cm.selectedMatch.title}
@@ -340,6 +348,8 @@ const ClipMatcher: React.FC<ClipMatcherProps> = (props) => {
                 </Text>
               </View>
               <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Open video options"
                 style={styles.openVideoButton}
                 onPress={() => setOpenOptionsVisible(true)}
                 activeOpacity={0.76}
@@ -347,7 +357,13 @@ const ClipMatcher: React.FC<ClipMatcherProps> = (props) => {
                 <Ionicons name="open-outline" size={18} color="#26705d" />
               </TouchableOpacity>
             </View>
-            <View style={styles.clipActionRow}>
+            <View
+              style={[
+                styles.clipActionRow,
+                wordExamples && styles.exampleInset,
+                wordExamples && styles.exampleActions,
+              ]}
+            >
               <View style={styles.clipControlsGroup}>
                 <Text style={styles.clipTimeLabel}>
                   Playing clip {clipStartLabel} - {clipEndLabel}
@@ -372,6 +388,8 @@ const ClipMatcher: React.FC<ClipMatcherProps> = (props) => {
               ) : !hideClipNavigation || cm.hasOtherClips ? (
                 <View style={styles.clipNavHeader}>
                   <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel="Previous clip"
                     style={[
                       styles.clipNavArrow,
                       !cm.previousMatch && styles.clipNavArrowDisabled,
@@ -387,6 +405,8 @@ const ClipMatcher: React.FC<ClipMatcherProps> = (props) => {
                     Clip {cm.selectedMatchIndex + 1} of {cm.matches.length}
                   </Text>
                   <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel="Next clip"
                     style={[
                       styles.clipNavArrow,
                       !cm.nextMatch && styles.clipNavArrowDisabled,
@@ -400,9 +420,32 @@ const ClipMatcher: React.FC<ClipMatcherProps> = (props) => {
               ) : null}
             </View>
             {translationContent}
-            {/* {!hideSegmentTranscript && (
-              <Text style={styles.segmentTranscript}>{segmentTranscript}</Text>
-            )} */}
+            {excerpt && !hideSegmentTranscript && (
+              <View style={[styles.segmentTranscript, styles.exampleInset]}>
+                <Text
+                  style={styles.excerptText}
+                  numberOfLines={2}
+                  onLayout={(event) =>
+                    setExcerptWidth(event.nativeEvent.layout.width)
+                  }
+                >
+                  {excerpt.leading ? "… " : ""}
+                  {excerpt.words.map((word, index) => (
+                    <Text
+                      key={index}
+                      style={
+                        index === excerpt.highlight &&
+                        styles.segmentTranscriptWordActive
+                      }
+                    >
+                      {index > 0 ? " " : ""}
+                      {word}
+                    </Text>
+                  ))}
+                  {excerpt.trailing ? " …" : ""}
+                </Text>
+              </View>
+            )}
           </>
         ) : (
           <View style={styles.emptyVideoState}>
@@ -464,9 +507,7 @@ const ClipMatcher: React.FC<ClipMatcherProps> = (props) => {
                 <View style={styles.optionIconBadge}>
                   <Ionicons name="open-outline" size={18} color="#303446" />
                 </View>
-                <Text style={styles.optionButtonText}>
-                  Focus shadow in full screen
-                </Text>
+                <Text style={styles.optionButtonText}>Shadow this Video</Text>
                 <Ionicons name="chevron-forward" size={17} color="#9aa2b3" />
               </TouchableOpacity>
               {hasSecondaryOpenOption && (
@@ -561,6 +602,20 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     overflow: "hidden",
     backgroundColor: "#000000",
+  },
+  examplePane: {
+    paddingBottom: 8,
+  },
+  exampleInset: {
+    marginHorizontal: 14,
+  },
+  exampleActions: {
+    flexWrap: "wrap",
+  },
+  examplePlayer: {
+    width: "100%",
+    borderRadius: 0,
+    marginTop: 0,
   },
   clipPlayerControls: {
     alignSelf: "flex-start",
@@ -704,17 +759,18 @@ const styles = StyleSheet.create({
   },
   segmentTranscript: {
     marginTop: 12,
-    color: "#697187",
-    fontSize: 13,
-    lineHeight: 20,
-    fontWeight: "700",
-    minHeight: 86,
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 8,
     backgroundColor: "#f7f9ff",
     borderWidth: 1,
     borderColor: "rgba(74, 105, 189, 0.12)",
+  },
+  excerptText: {
+    color: "#697187",
+    fontSize: 13,
+    lineHeight: 20,
+    fontWeight: "700",
   },
   segmentTranscriptWordActive: {
     color: "#26705d",

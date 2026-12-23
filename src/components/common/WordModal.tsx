@@ -5,10 +5,11 @@ import {
   StyleSheet,
   TouchableOpacity,
   Pressable,
+  ScrollView,
   ActivityIndicator,
 } from "react-native";
 import { capitalize, stripPunctuation } from "../../helpers/helpers";
-import { fetchVocabTranslation } from "../../requests";
+import { useWordTranslation } from "../../hooks/useWordTranslation";
 import { MaterialIcons } from "@expo/vector-icons";
 import SmallSlideModal from "./SmallSlideModal";
 import { VocabCacheEntry } from "../../types";
@@ -50,71 +51,27 @@ const WordModal: React.FC<WordModalProps> = ({
   vocabCache = [],
   onVocabCacheUpdate,
 }) => {
-  const [translation, setTranslation] = useState<string | null>(null);
-  const [alternateMeanings, setAlternateMeanings] = useState<string[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
+  const { translation, alternateMeanings, isLoading } = useWordTranslation({
+    word: visible ? (word ?? "") : "",
+    sentenceText: sentenceText ?? "",
+    sentenceTranslation,
+    onTranslationFetched,
+    vocabCache,
+    onVocabCacheUpdate,
+  });
   const [isHidingTranslation, setIsHidingTranslation] = useState(
     hideTranslationAtFirst,
   );
-
   useEffect(() => {
-    if (!visible || !word) return;
     setIsHidingTranslation(hideTranslationAtFirst);
-    setTranslation(null);
-    setAlternateMeanings([]);
-
-    const cached = vocabCache.find((e) => e.word === word);
-    if (cached) {
-      setTranslation(cached.translation);
-      setAlternateMeanings(cached.alternateMeanings);
-      return;
-    }
-
-    let cancelled = false;
-    const fetchTranslation = async () => {
-      setIsLoading(true);
-      try {
-        const result = await fetchVocabTranslation({
-          vocabWord: word,
-          sentenceText: sentenceText ?? "",
-          sentenceTranslation,
-        });
-
-        if (!cancelled && result.translation) {
-          setTranslation(result.translation);
-          setAlternateMeanings(result.alternateMeanings);
-          onTranslationFetched?.(result.translation);
-          onVocabCacheUpdate?.({
-            word,
-            translation: result.translation,
-            alternateMeanings: result.alternateMeanings,
-          });
-        }
-      } catch (err) {
-        console.error("Error fetching vocab translation:", err);
-      } finally {
-        if (!cancelled) setIsLoading(false);
-      }
-    };
-
-    fetchTranslation();
-    return () => {
-      cancelled = true;
-    };
-  }, [visible, word]);
-
-  const handleClose = () => {
-    setTranslation(null);
-    setIsLoading(false);
-    onClose();
-  };
+  }, [visible, word, hideTranslationAtFirst]);
 
   const content = (
     <View style={[styles.content, inline && styles.inlineContent]}>
       {inline && (
         <TouchableOpacity
           style={styles.inlineCloseButton}
-          onPress={handleClose}
+          onPress={onClose}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
         >
           <MaterialIcons name="close" size={18} color="#647089" />
@@ -164,7 +121,7 @@ const WordModal: React.FC<WordModalProps> = ({
       {!isLoading && alternateMeanings.length > 0 && !isHidingTranslation && (
         <View style={styles.altMeaningsContainer}>
           <Text style={styles.altMeaningsLabel}>Other meanings</Text>
-          {alternateMeanings
+          {[...alternateMeanings]
             .sort((a, b) => a.length - b.length)
             .map((meaning, i) => (
               <Text key={i} style={styles.altMeaningText}>
@@ -182,12 +139,8 @@ const WordModal: React.FC<WordModalProps> = ({
   }
 
   return (
-    <SmallSlideModal
-      visible={visible}
-      onRequestClose={handleClose}
-      title={title}
-    >
-      {content}
+    <SmallSlideModal visible={visible} onRequestClose={onClose} title={title}>
+      <ScrollView style={{ flexShrink: 1 }}>{content}</ScrollView>
     </SmallSlideModal>
   );
 };

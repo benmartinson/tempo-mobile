@@ -46,6 +46,8 @@ const PlayerControls: React.FC<PlayerControlsProps> = ({
       ]}
     >
       <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel="Replay clip"
         style={[
           styles.button,
           compact && styles.buttonCompact,
@@ -56,6 +58,8 @@ const PlayerControls: React.FC<PlayerControlsProps> = ({
         <MaterialIcons name="replay" size={iconSize} color="black" />
       </TouchableOpacity>
       <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel="Replay clip slowly"
         style={[
           styles.button,
           compact && styles.buttonCompact,
@@ -81,6 +85,8 @@ const PlayerControls: React.FC<PlayerControlsProps> = ({
         )}
       </TouchableOpacity> */}
       <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel={isPlaying ? "Pause clip" : "Play clip"}
         style={[
           styles.button,
           compact && styles.buttonCompact,

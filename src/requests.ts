@@ -4,6 +4,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   CachedResponse,
   ContextSegment,
+  FocusSentence,
   Segment,
   SegmentWord,
   VocabEvaluation,
@@ -31,9 +32,6 @@ const normalizePhraseToken = (value: string): string =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, "")
     .trim();
-
-const tokenizePhrase = (value: string): string[] =>
-  value.split(/\s+/).map(normalizePhraseToken).filter(Boolean);
 
 const formatTranscriptSegmentSearchText = (value: string): string =>
   value.trim().split(/\s+/).filter(Boolean).join("  ");
@@ -599,6 +597,7 @@ export interface TranscriptPhraseMatch {
 const findPhraseWordSpan = (
   words: SegmentWord[] | null | undefined,
   phrase: string,
+  normalize = normalizePhraseToken,
 ): {
   start: number;
   end: number;
@@ -610,10 +609,10 @@ const findPhraseWordSpan = (
 } | null => {
   if (!words?.length) return null;
 
-  const phraseTokens = tokenizePhrase(phrase);
+  const phraseTokens = phrase.split(/\s+/).map(normalize).filter(Boolean);
   if (!phraseTokens.length) return null;
 
-  const normalizedWords = words.map((word) => normalizePhraseToken(word.word));
+  const normalizedWords = words.map((word) => normalize(word.word));
   let best: {
     startIndex: number;
     endIndex: number;
@@ -666,6 +665,46 @@ const findPhraseWordSpan = (
   };
 };
 
+function makeTranscriptMatch(
+  video: Video,
+  segment: Segment,
+  wordSpan: ReturnType<typeof findPhraseWordSpan>,
+  transcriptSearchText: string,
+): TranscriptPhraseMatch {
+  const start = wordSpan?.start ?? segment.start;
+  const end = wordSpan?.end ?? segment.end;
+  const segmentWords =
+    segment.words
+      ?.map((word) => removeSpecialPunctuation(word.word).trim())
+      .filter(Boolean) ??
+    removeSpecialPunctuation(segment.text).split(/\s+/).filter(Boolean);
+  const clipText =
+    wordSpan?.clipText ?? segment.text.replace(/\s+/g, " ").trim();
+  const score =
+    wordSpan?.score ??
+    (segment.text.toLowerCase().includes(transcriptSearchText.toLowerCase())
+      ? 0.75
+      : 0.25);
+
+  return {
+    videoId: video.video_id,
+    videoRecordId: video.id,
+    channelId: video.channel_id,
+    title: video.title,
+    thumbnailUrl: video.thumbnail_url,
+    segmentId: segment.segment_id,
+    segmentText: segment.text,
+    segmentWords,
+    highlightStartIndex: wordSpan?.highlightStartIndex ?? null,
+    highlightEndIndex: wordSpan?.highlightEndIndex ?? null,
+    clipText,
+    start: Math.max(0, start - 0.25),
+    end: end + 0.25,
+    anchorTime: wordSpan?.anchorTime ?? start,
+    score,
+  };
+}
+
 export const searchTranscriptPhrase = async ({
   supabase,
   phrase,
@@ -715,43 +754,16 @@ export const searchTranscriptPhrase = async ({
   }
 
   return ((data ?? []) as Segment[])
-    .map((segment): TranscriptPhraseMatch | null => {
+    .map((segment) => {
       const video = videoByRecordId.get(segment.video_id);
       if (!video) return null;
-
       const wordSpan = findPhraseWordSpan(segment.words, cleanPhrase);
-      const start = wordSpan?.start ?? segment.start;
-      const end = wordSpan?.end ?? segment.end;
-      const segmentWords =
-        segment.words
-          ?.map((word) => removeSpecialPunctuation(word.word).trim())
-          .filter(Boolean) ??
-        removeSpecialPunctuation(segment.text).split(/\s+/).filter(Boolean);
-      const clipText =
-        wordSpan?.clipText ?? segment.text.replace(/\s+/g, " ").trim();
-      const score =
-        wordSpan?.score ??
-        (segment.text.toLowerCase().includes(transcriptSearchText.toLowerCase())
-          ? 0.75
-          : 0.25);
-
-      return {
-        videoId: video.video_id,
-        videoRecordId: video.id,
-        channelId: video.channel_id,
-        title: video.title,
-        thumbnailUrl: video.thumbnail_url,
-        segmentId: segment.segment_id,
-        segmentText: segment.text,
-        segmentWords,
-        highlightStartIndex: wordSpan?.highlightStartIndex ?? null,
-        highlightEndIndex: wordSpan?.highlightEndIndex ?? null,
-        clipText,
-        start: Math.max(0, start - 0.25),
-        end: end + 0.25,
-        anchorTime: wordSpan?.anchorTime ?? start,
-        score,
-      };
+      return makeTranscriptMatch(
+        video,
+        segment,
+        wordSpan,
+        transcriptSearchText,
+      );
     })
     .filter((match): match is TranscriptPhraseMatch => !!match)
     .sort(
@@ -760,6 +772,78 @@ export const searchTranscriptPhrase = async ({
     )
     .slice(0, limit);
 };
+
+const WORD_CLIP_LIMIT = 9;
+
+// Keep accents and internal apostrophes, but ignore punctuation around a word.
+export const transcriptWord = (text: string) =>
+  text
+    .normalize("NFC")
+    .match(
+      /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:['’-][\p{L}\p{M}\p{N}]+)*/u,
+    )?.[0] ?? "";
+
+const normalizeTranscriptWord = (text: string) =>
+  transcriptWord(text).toLowerCase();
+
+export async function searchTranscriptWord({
+  supabase,
+  word,
+  videos,
+  currentVideoId,
+  signal,
+}: {
+  supabase: any;
+  word: string;
+  videos: Video[];
+  currentVideoId: string;
+  signal: AbortSignal;
+}): Promise<TranscriptPhraseMatch[]> {
+  const token = transcriptWord(word);
+  if (!token) return [];
+  const others = videos.filter((video) => video.video_id !== currentVideoId);
+  const matches: TranscriptPhraseMatch[] = [];
+
+  // Bound the PostgREST URL size and stop querying as soon as nine clips fit.
+  const batchSize = 100;
+  for (let i = 0; i < others.length; i += batchSize) {
+    const batch = others.slice(i, i + batchSize);
+    const byId = new Map(batch.map((video) => [String(video.id), video]));
+    let offset = 0;
+    while (matches.length < WORD_CLIP_LIMIT && !signal.aborted) {
+      const remaining = WORD_CLIP_LIMIT - matches.length;
+      const { data, error } = await supabase
+        .from("transcript_segment")
+        .select("segment_id,start,end,text,video_id,words")
+        .in(
+          "video_id",
+          batch.map((video) => video.id),
+        )
+        .regexIMatch("text", String.raw`\m${token}\M`)
+        .order("segment_id")
+        .order("video_id")
+        .range(offset, offset + remaining - 1)
+        .abortSignal(signal);
+      if (signal.aborted) return [];
+      if (error) throw new Error("Failed to search transcript segments");
+      for (const segment of (data ?? []) as Segment[]) {
+        const video = byId.get(String(segment.video_id));
+        if (!video) continue;
+        const span = findPhraseWordSpan(
+          segment.words,
+          token,
+          normalizeTranscriptWord,
+        );
+        if (!span && segment.words?.length) continue;
+        matches.push(makeTranscriptMatch(video, segment, span, token));
+        if (matches.length === WORD_CLIP_LIMIT) return matches;
+      }
+      if (!data || data.length < remaining) break;
+      offset += data.length;
+    }
+  }
+  return matches;
+}
 
 export type LanguageContentCounts = Record<
   LanguageCode,
@@ -1431,6 +1515,51 @@ export const loadAndCacheTTSResponses = async ({
   }
 
   dispatch(setCachedResponses(results));
+};
+
+export const saveFocusSentence = async ({
+  supabase,
+  videoViewId,
+  sentenceIndex,
+  text,
+}: {
+  supabase: any;
+  videoViewId: number;
+  sentenceIndex: number;
+  text: string;
+}): Promise<FocusSentence> => {
+  // Existing focus rows use the flattened transcript index in both columns.
+  const { data, error } = await supabase
+    .from("video_view_focus_sentence")
+    .insert({
+      video_view_id: videoViewId,
+      segment_index: sentenceIndex,
+      sentence_index: sentenceIndex,
+      text,
+    })
+    .select("id, video_view_id, segment_index, sentence_index, text")
+    .single();
+  if (error) throw error;
+  return data;
+};
+
+export const deleteFocusSentence = async ({
+  supabase,
+  videoViewId,
+  id,
+}: {
+  supabase: any;
+  videoViewId: number;
+  id: number;
+}) => {
+  const { error } = await supabase
+    .from("video_view_focus_sentence")
+    .delete()
+    .eq("video_view_id", videoViewId)
+    .eq("id", id)
+    .select("id")
+    .single();
+  if (error) throw error;
 };
 
 export const fetchFocusVocabWithReviewCount = async ({

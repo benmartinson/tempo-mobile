@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Platform,
   StyleSheet,
@@ -36,6 +36,7 @@ interface ShadowSettingsButtonsProps {
   showPreviousResults?: boolean;
   onPreviousResultsPress?: () => void;
   previousResultsDisabled?: boolean;
+  openAbove?: boolean;
 }
 
 const ShadowSettingsButtons: React.FC<ShadowSettingsButtonsProps> = ({
@@ -48,10 +49,32 @@ const ShadowSettingsButtons: React.FC<ShadowSettingsButtonsProps> = ({
   showPreviousResults = false,
   onPreviousResultsPress,
   previousResultsDisabled = false,
+  openAbove = false,
 }) => {
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
+  const modeMenuRef = useRef<View>(null);
   const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
   const isWeb = Platform.OS === "web";
+  useEffect(() => {
+    if (!isWeb || !modeMenuOpen) return;
+    const menu = modeMenuRef.current;
+    if (!(menu instanceof HTMLElement)) return;
+    const closeOutside = (event: Event) => {
+      if (!menu.contains(event.target as Node)) setModeMenuOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setModeMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("focusin", closeOutside);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("focusin", closeOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [isWeb, modeMenuOpen]);
+
   const visibleModeOptions = useMemo(
     () =>
       isWeb
@@ -99,6 +122,8 @@ const ShadowSettingsButtons: React.FC<ShadowSettingsButtonsProps> = ({
     <View style={styles.container}>
       {showPreviousResults && (
         <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Previous results"
           style={styles.previousResultsButton}
           onPress={onPreviousResultsPress}
           disabled={previousResultsDisabled}
@@ -108,8 +133,11 @@ const ShadowSettingsButtons: React.FC<ShadowSettingsButtonsProps> = ({
       )}
       {isWeb ? (
         <>
-          <View style={styles.webMenuHost}>
+          <View ref={modeMenuRef} style={styles.webMenuHost}>
             <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Practice mode"
+              aria-expanded={modeMenuOpen}
               style={styles.webBubble}
               onPress={() => {
                 setModeMenuOpen((open) => !open);
@@ -119,12 +147,15 @@ const ShadowSettingsButtons: React.FC<ShadowSettingsButtonsProps> = ({
               {renderModeIcon(displayMode, "#647089")}
             </TouchableOpacity>
             {modeMenuOpen && (
-              <View style={styles.webPopover}>
+              <View
+                style={[styles.webPopover, openAbove && styles.webPopoverAbove]}
+              >
                 {visibleModeOptions.map((option) => {
                   const isSelected = option.key === displayMode;
                   return (
                     <TouchableOpacity
                       key={option.key}
+                      accessibilityRole="button"
                       style={[
                         styles.webOption,
                         isSelected && styles.webOptionSelected,
@@ -198,7 +229,11 @@ const ShadowSettingsButtons: React.FC<ShadowSettingsButtonsProps> = ({
           {/* <SpeedDial speed={speed} onSpeedChange={onSpeedChange} /> */}
         </>
       )}
-      <TouchableOpacity onPress={onSettingsPress}>
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel="Settings"
+        onPress={onSettingsPress}
+      >
         <Feather name="settings" size={30} color="#222222" />
       </TouchableOpacity>
     </View>
@@ -257,6 +292,12 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.12,
     shadowRadius: 16,
+  },
+  webPopoverAbove: {
+    top: "auto",
+    right: "auto",
+    bottom: 42,
+    left: 0,
   },
   webSpeedPopover: {
     minWidth: 84,

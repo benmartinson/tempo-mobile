@@ -5,7 +5,7 @@ import Feather from "@expo/vector-icons/Feather";
 const slides = [
   {
     title: "Shadowing",
-    body: "You will watch the video in segments, listen to how the words are said, and when ready, press record to start your turn repeating the words aloud.\n\nAfter submitting your attempt, your speech will be processed and you will be given an accuracy score.",
+    body: "Click the video or press Space to pause. Click or press Space again to replay the segment from the start. Press Return to replay at 0.75× speed.\n\nSelect the microphone to record yourself repeating the words. Use the send button to submit your recording for an accuracy score, or the trash button to discard it.",
   },
   {
     title: "Recording Speed",
@@ -13,7 +13,7 @@ const slides = [
   },
   {
     title: "Adjusting Difficulty",
-    body: "You will see tabs below the video with different content, these allow for different ways of approaching the shadowing task, and allow you to control how difficult it is.\n\nFor example, like hiding every other word in the transcript so that you need to recall what was said in the segment in order to repeat the words aloud.",
+    body: "Use the Hints slider below the video to hide or reveal words. Select a word to see its translation in context. During recording, select a hidden word to reveal a hint.",
   },
   {
     title: "Best Approach?",

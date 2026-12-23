@@ -48,9 +48,12 @@ import { ClerkProvider, useAuth } from "@clerk/clerk-expo";
 import { tokenCache as clerkTokenCache } from "@clerk/clerk-expo/token-cache";
 import { ActivityIndicator, Platform, View } from "react-native";
 import TopNavBar from "./src/components/TopNavBar";
-import VideoList, { type OpenVideo } from "./src/components/video-list/VideoList";
+import VideoList, {
+  type OpenVideo,
+} from "./src/components/video-list/VideoList";
 import NavTabBanner from "./src/components/common/NavTabBanner";
 import SelectedVideoPage from "./src/components/common/SelectedVideoPage";
+import { VideoPracticeLayout } from "./src/components/common/WordExamples";
 import CreditStore from "./src/components/CreditStore";
 import WritingStudioPage from "./src/components/writing-studio/WritingStudioPage";
 // Creator routes are intentionally hidden for this deploy. Keep the pages in
@@ -611,11 +614,14 @@ const MainApp: React.FC = () => {
           initialVideoRecordId={routeComposeVideoId}
           onNavigateVideo={navigateVideo}
         />
-      ) : shouldShowVideoPage ? ( // <CreatorRequestsPage onBack={navigateHome} /> // <CreatorSignUpPage onBack={navigateHome} />
-        <>
+      ) : shouldShowVideoPage ? (
+        <VideoPracticeLayout
+          key={currentVideo.videoId}
+          onNavigateVideo={navigateVideo}
+        >
           <NavTabBanner />
           <SelectedVideoPage />
-        </>
+        </VideoPracticeLayout>
       ) : (
         <VideoList
           routeChannelId={routeChannelId}

@@ -150,7 +150,12 @@ const dataReducer = (
         },
       };
     case "ADD_FOCUS_SENTENCE":
-      if (!state.currentVideo) return state;
+      // A save may finish after navigation to another video.
+      if (
+        !state.currentVideo ||
+        state.currentVideo.videoViewId !== action.payload.video_view_id
+      )
+        return state;
       return {
         ...state,
         currentVideo: {

@@ -18,6 +18,7 @@ interface CountdownTimerProps {
   onStartRecording: () => void;
   onStopRecording: () => void;
   onTrash?: () => void;
+  indicatorOnly?: boolean;
   bufferDuration?: number;
   countdownDuration?: number;
   maxRecordingDuration?: number;
@@ -27,6 +28,7 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
   onStartRecording,
   onStopRecording,
   onTrash,
+  indicatorOnly = false,
   bufferDuration = 5,
   countdownDuration = 0,
   maxRecordingDuration = 60,
@@ -46,8 +48,11 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
   const shouldFillNarrowWebPanel =
     webPanelWidth !== null && webPanelWidth < 450;
   const shouldUseCompactWideWebPanel =
-    webPanelWidth !== null && webPanelWidth >= WEB_PANEL_WIDE_HEADER_BREAKPOINT;
-  const shouldShowActions = !!onTrash || !shouldUseCompactWideWebPanel;
+    indicatorOnly ||
+    (webPanelWidth !== null &&
+      webPanelWidth >= WEB_PANEL_WIDE_HEADER_BREAKPOINT);
+  const shouldShowActions =
+    !indicatorOnly && (!!onTrash || !shouldUseCompactWideWebPanel);
 
   // Pulse animation for recording indicator
   useEffect(() => {
@@ -139,6 +144,7 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
         styles.container,
         shouldFillNarrowWebPanel && styles.narrowWebPanelContainer,
         shouldUseCompactWideWebPanel && styles.compactWideWebPanelContainer,
+        indicatorOnly && styles.practiceIndicator,
       ]}
     >
       <View
@@ -234,6 +240,10 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: 0,
     backgroundColor: "#f7f9ff",
+  },
+  practiceIndicator: {
+    backgroundColor: "#fff0f2",
+    borderRadius: 18,
   },
   countdownPhase: {
     alignItems: "center",

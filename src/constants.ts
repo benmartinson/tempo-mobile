@@ -1,3 +1,5 @@
+export const VIDEO_NAV_HEIGHT = 59;
+
 export const CHAR_WIDTHS: Record<string, number> = {
   a: 11, //
   b: 12, //

@@ -20,18 +20,11 @@ import {
 } from "react-native";
 import { useSelector, useDispatch } from "react-redux";
 import Feather from "@expo/vector-icons/Feather";
-import Foundation from "@expo/vector-icons/Foundation";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 
 import { useAuth } from "@clerk/clerk-expo";
 import * as FileSystem from "expo-file-system/legacy";
-import {
-  AutoReviewDetails,
-  AutoShadowDetails,
-  RootState,
-  SegmentWord,
-  VoiceCommand,
-} from "../../types";
+import { RootState, SegmentWord, VoiceCommand } from "../../types";
 import SelectVideoPrompt from "./SelectVideoPrompt";
 import { useRecording } from "../../hooks/useRecording";
 import { useRealtimeTranscription } from "../../hooks/useRealtimeTranscription";
@@ -43,7 +36,7 @@ import {
   playDingStop,
   playDingWarning,
 } from "../../helpers/streaming_helpers";
-import { AccuracyResult, CachedResponse } from "../../types";
+import { AccuracyResult } from "../../types";
 import SettingsModal from "./SettingsModal";
 import CountdownTimer from "./CountdownTimer";
 import {
@@ -59,26 +52,21 @@ import { useNavigation } from "@react-navigation/native";
 import { useSupabaseWithClerk } from "../../../utils/supabase";
 import WalkthroughModal from "../common/WalkthroughModal";
 import {
+  deleteFocusSentence,
   persistUserSettings,
-  incrementFocusVocabReviewCount,
-  saveFocusVocabTranslation,
+  saveFocusSentence,
 } from "../../requests";
 import { VocabCacheEntry } from "../../types";
-import TranslationReviewModal from "./TranslationReviewModal";
 import {
+  addFocusSentence,
+  removeFocusSentence,
   setUserSettings,
   setUserCredits,
   refreshVideoPlayer,
 } from "../../store/actions/dataActions";
-import PlayerControls from "./PlayerControls";
 import VoiceCommands from "./VoiceCommands";
 import { useCachedAudio } from "../../hooks/useCachedAudio";
 import { useVoiceCommand } from "../../hooks/useVoiceCommand";
-import {
-  setCurrentSentence,
-  updateFocusVocabTranslation,
-  incrementFocusVocabReview,
-} from "../../store/actions/dataActions";
 import { calculateAccuracy } from "../../helpers/calculate_accuracy";
 import RecordingControls from "../common/RecordingControls";
 import NoCreditsModal from "../common/NoCreditsModal";
@@ -87,7 +75,7 @@ import MemorizeContent from "./MemorizeContent";
 import ShadowSettingsButtons from "./ShadowSettingsButtons";
 import ShadowTabMobile from "./ShadowTabMobile";
 import ShadowTabWeb from "./ShadowTabWeb";
-import { useDraggableWebPanelWidth } from "../common/DraggableWebPanel";
+import { bindSegmentShortcuts, type SegmentAction } from "./segmentShortcuts";
 
 const USE_OPENAI_REALTIME_TRANSCRIPTION = false;
 
@@ -100,51 +88,22 @@ interface ShadowTabProps {
   playSentence: () => void;
   setPlayerSpeed: (speed: number) => void;
   pausePlayer: () => void;
-  resumePlayer: () => void;
   playWordSnippet: (word: SegmentWord) => void;
-  isPlayingWordSnippet: boolean;
-  hintWords: SegmentWord[];
   onPlayClip?: (time: number) => void;
   playClipSnippet?: (start: number, end: number) => void;
   playerIsPlaying: boolean;
+  playingNow: boolean;
   isLoadingInsights: boolean;
   orderedCharacters: string[];
-  sentenceTranslation: { index: number; text: string | null } | null;
-  autoShadowDetails?: AutoShadowDetails | null;
-  onAutoShadowHandled?: () => void;
   mutePlayer: () => void;
   unMutePlayer: () => void;
   shadowMode: "shadow" | "stream" | "voice";
   setShadowMode: (mode: "shadow" | "stream" | "voice") => void;
   setAutoplay: (autoplay: boolean) => void;
-  isPlayerFullscreen?: boolean;
-  onRequestSentenceTranslation?: () => void | Promise<void>;
-  onPlayPauseHandlerChange?: (
-    handler: (() => void | Promise<void>) | null,
+  onSegmentActionChange: (
+    handler: ((action: SegmentAction) => void) | null,
   ) => void;
 }
-
-const WebCountdownTimerContainer: React.FC<{ children: React.ReactNode }> = ({
-  children,
-}) => {
-  const webPanelWidth = useDraggableWebPanelWidth();
-  const shouldFillNarrowPanel = webPanelWidth !== null && webPanelWidth < 450;
-  const shouldUseCompactWidePanel =
-    webPanelWidth !== null && webPanelWidth >= 1000;
-
-  return (
-    <View
-      style={[
-        styles.countdownTimer,
-        styles.webCountdownTimer,
-        shouldFillNarrowPanel && styles.webCountdownTimerNarrow,
-        shouldUseCompactWidePanel && styles.webCountdownTimerWideCompact,
-      ]}
-    >
-      {children}
-    </View>
-  );
-};
 
 const getWebMicrophonePermissionMessage = (err: unknown): string => {
   if (
@@ -186,23 +145,18 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
   playWordSnippet,
   setPlayerSpeed,
   pausePlayer,
-  resumePlayer,
   onPlayClip,
   playClipSnippet,
   playerIsPlaying,
+  playingNow,
   isLoadingInsights,
   orderedCharacters,
-  sentenceTranslation,
-  autoShadowDetails,
-  onAutoShadowHandled,
   mutePlayer,
   unMutePlayer,
   shadowMode,
   setShadowMode,
   setAutoplay,
-  isPlayerFullscreen = false,
-  onRequestSentenceTranslation,
-  onPlayPauseHandlerChange,
+  onSegmentActionChange,
 }) => {
   const { width: windowWidth } = useWindowDimensions();
   const isWebScreen = isWebScreenWidth(windowWidth);
@@ -218,9 +172,7 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
   const disableAutoplayTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   const currentSentenceIndex = currentVideo ? currentVideo.currentSentence : 0;
-  const currentSentenceObject = currentVideo
-    ? { ...currentVideo.sentences[currentSentenceIndex] }
-    : null;
+  const currentSentenceObject = currentVideo?.sentences[currentSentenceIndex];
 
   const supabase = useSupabaseWithClerk();
   const { userId, isSignedIn } = useAuth();
@@ -229,9 +181,7 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
   const userSettings = useSelector((state: RootState) => state.userSettings);
   const targetLanguage = userSettings.targetLanguage ?? "es";
   const userCredits = useSelector((state: RootState) => state.userCredits);
-  const [playbackSpeed, setPlaybackSpeed] = useState<number>(
-    userSettings.playbackSpeed,
-  );
+  const playbackSpeed = userSettings.playbackSpeed;
   const [recordSpeed, setRecordSpeed] = useState<number>(
     userSettings.playbackSpeedDuringRecording,
   );
@@ -257,6 +207,19 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [showNoCreditsModal, setShowNoCreditsModal] = useState(false);
   const [showSignInModal, setShowSignInModal] = useState(false);
+  const [pendingSaves, setPendingSaves] = useState<string[]>([]);
+  const saveKey = `${currentVideo?.videoViewId}:${currentSentenceIndex}`;
+  const [justSaved, setJustSaved] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!justSaved) return;
+    if (justSaved !== saveKey) {
+      setJustSaved(null);
+      return;
+    }
+    const timer = setTimeout(() => setJustSaved(null), 1000);
+    return () => clearTimeout(timer);
+  }, [justSaved, saveKey]);
 
   // Restore autoplay when returning from SignInScreen
   useEffect(() => {
@@ -298,82 +261,6 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
     useState<boolean>(false);
   const [showStreamRecordingTooltip, setShowStreamRecordingTooltip] =
     useState(false);
-
-  // Review modal state
-  const [reviewCount, setReviewCount] = useState(0);
-  const [reviewType, setReviewType] = useState<"vocab" | "translation" | null>(
-    null,
-  );
-  const [reviewVocabWord, setReviewVocabWord] = useState<string | null>(null);
-  const [reviewVocabSentenceText, setReviewVocabSentenceText] = useState<
-    string | null
-  >(null);
-  const [reviewTranslationSentence, setReviewTranslationSentence] = useState<{
-    text: string;
-    translation: string;
-    words: SegmentWord[];
-    properNouns: string[];
-    start: number;
-    end: number;
-  } | null>(null);
-  const reviewVocabWordRef = useRef<string | null>(null);
-  const [reviewTranslationSentenceIndex, setReviewTranslationSentenceIndex] =
-    useState<number | null>(null);
-  const sentenceHistoryRef = useRef<
-    Record<
-      number,
-      {
-        start: number;
-        end: number;
-        text: string;
-        translation: string;
-        words: SegmentWord[];
-        properNouns: string[];
-      }
-    >
-  >({});
-  const latestShadowedSentenceRef = useRef<number>(-1);
-
-  // Fetch latest shadowed sentence for this video
-  useEffect(() => {
-    if (!supabase || !userId || !currentVideo?.recordId) return;
-    supabase
-      .from("user_shadow_result")
-      .select("sentence")
-      .eq("user_id", userId)
-      .eq("video_id", parseInt(currentVideo.recordId))
-      .order("sentence", { ascending: false })
-      .limit(1)
-      .then(({ data, error }: { data: any; error: any }) => {
-        if (!error && data?.[0]) {
-          latestShadowedSentenceRef.current = data[0].sentence;
-        }
-      });
-  }, [supabase, userId, currentVideo?.recordId]);
-
-  // Fetch focus vocab review data when video view changes
-  // Reset review state when video changes
-  useEffect(() => {
-    setReviewCount(0);
-    setReviewType(null);
-    reviewVocabWordRef.current = null;
-    sentenceHistoryRef.current = {};
-    latestShadowedSentenceRef.current = -1;
-  }, [currentVideo?.videoId]);
-
-  // Close review modals when app returns from background
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (nextState) => {
-      if (nextState === "active" && reviewType !== null) {
-        setReviewType(null);
-        setReviewVocabWord(null);
-        setReviewVocabSentenceText(null);
-        setReviewTranslationSentence(null);
-        reviewVocabWordRef.current = null;
-      }
-    });
-    return () => subscription.remove();
-  }, [reviewType]);
 
   const [isSpeakingResponse, setIsSpeakingResponse] = useState(false);
   const [activeCommand, setActiveCommandState] = useState<VoiceCommand>(null);
@@ -465,10 +352,10 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
     }
   }, [supabase, userId, currentVideo, currentSentenceIndex]);
 
-  const loadExistingShadowResult = async () => {
-    console.log("loadExisting");
+  const loadExistingShadowResult = async (isCancelled: () => boolean) => {
     try {
       const result = await fetchShadowResult();
+      if (isCancelled()) return;
       if (result) {
         const spokenWords = result.spokenWords.split(/\s+/).filter(Boolean);
         const accuracy = calculateAccuracyFromWords(spokenWords);
@@ -490,33 +377,12 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
 
   useEffect(() => {
     if (isLoadingInsights) return;
-    loadExistingShadowResult();
-  }, [currentSentenceIndex, isLoadingInsights]);
-
-  // Cache sentence data for translation review whenever we have both a result and translation
-  useEffect(() => {
-    if (
-      sentenceTranslation?.index === currentSentenceIndex &&
-      sentenceTranslation.text &&
-      currentSentenceObject &&
-      (accuracyResult || previousResults)
-    ) {
-      sentenceHistoryRef.current[currentSentenceIndex] = {
-        text: currentSentenceObject.text,
-        translation: sentenceTranslation.text,
-        words: currentSentenceObject.words,
-        properNouns: orderedCharacters,
-        start: currentSentenceObject.start,
-        end: currentSentenceObject.end,
-      };
-    }
-  }, [
-    sentenceTranslation,
-    currentSentenceIndex,
-    accuracyResult,
-    previousResults,
-    orderedCharacters,
-  ]);
+    let cancelled = false;
+    void loadExistingShadowResult(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, [currentVideo?.recordId, currentSentenceIndex, isLoadingInsights]);
 
   useEffect(() => {
     Keyboard.dismiss();
@@ -603,9 +469,6 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
           });
           await playCachedResponse(accuracy);
         }
-        // Track latest shadowed sentence and save to history for translation review
-        latestShadowedSentenceRef.current = currentSentenceIndex;
-
         setAudioUri(safeUri);
         saveShadowResult(spokenWords);
 
@@ -627,6 +490,7 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
     [
       calculateAccuracyFromWords,
       saveShadowResult,
+      userCredits,
       userId,
       currentVideo,
       currentSentenceIndex,
@@ -964,7 +828,7 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
     }, 1000);
   };
 
-  const doAdvanceToNextSentence = () => {
+  const handleShadowNextSentence = () => {
     setPreviousResults(null);
     setAccuracyResult(null);
     setUserAnswer("");
@@ -974,86 +838,6 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
     handleResetState();
     setJustRecorded();
     parentHandleNextSentence();
-  };
-
-  const markSentenceReviewed = async (sentenceIndex: number) => {
-    if (!supabase || !userId || !currentVideo) return;
-    try {
-      await supabase
-        .from("user_shadow_result")
-        .update({ was_reviewed: true })
-        .eq("user_id", userId)
-        .eq("video_id", parseInt(currentVideo.recordId))
-        .eq("sentence", sentenceIndex);
-    } catch (err) {
-      console.error("Failed to mark sentence as reviewed:", err);
-    }
-  };
-
-  const proceedAfterReview = () => {
-    if (
-      reviewType === "vocab" &&
-      reviewVocabWordRef.current &&
-      supabase &&
-      currentVideo?.videoViewId
-    ) {
-      incrementFocusVocabReviewCount({
-        supabase,
-        videoViewId: currentVideo.videoViewId,
-        word: reviewVocabWordRef.current,
-      });
-      dispatch(incrementFocusVocabReview(reviewVocabWordRef.current));
-    }
-    setReviewType(null);
-    setReviewVocabWord(null);
-    setReviewVocabSentenceText(null);
-    setReviewTranslationSentence(null);
-    reviewVocabWordRef.current = null;
-    doAdvanceToNextSentence();
-  };
-
-  const tryStartReview = async (): Promise<boolean> => {
-    if (!isSignedIn) return false;
-    if (!userSettings.showReviewMode) return false;
-
-    // Only show review if the user just recorded this segment (not skipping around)
-    if (currentSentenceIndex !== latestShadowedSentenceRef.current) {
-      return false;
-    }
-
-    const newCount = reviewCount + 1;
-    setReviewCount(newCount);
-
-    // Only trigger based on review frequency setting
-    const reviewSentenceIndex =
-      currentSentenceIndex - userSettings.reviewFrequency;
-    const historySentence = sentenceHistoryRef.current[reviewSentenceIndex];
-    if (newCount % userSettings.reviewFrequency !== 0 || !historySentence)
-      return false;
-
-    // Skip if already reviewed
-    if (supabase && userId && currentVideo) {
-      const { data } = await supabase
-        .from("user_shadow_result")
-        .select("was_reviewed")
-        .eq("user_id", userId)
-        .eq("video_id", parseInt(currentVideo.recordId))
-        .eq("sentence", reviewSentenceIndex)
-        .maybeSingle();
-      if (data?.was_reviewed) return false;
-    }
-
-    markSentenceReviewed(reviewSentenceIndex);
-    setReviewTranslationSentence(historySentence);
-    setReviewType("translation");
-    pausePlayer();
-    return true;
-  };
-
-  const handleShadowNextSentence = async () => {
-    if (!(await tryStartReview())) {
-      doAdvanceToNextSentence();
-    }
   };
 
   const handleNextRef = useRef(handleShadowNextSentence);
@@ -1078,7 +862,15 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
     }
   };
 
+  const preparingRecording = useRef(false);
   const handleEnterRecordingMode = async () => {
+    if (
+      preparingRecording.current ||
+      isRecordingMode ||
+      isRecording ||
+      isProcessing
+    )
+      return;
     if (!isSignedIn) {
       pausePlayer();
       setAutoplay(false);
@@ -1089,24 +881,33 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
       setShowNoCreditsModal(true);
       return;
     }
-    await stopListening();
-    pausePlayer();
-    mutePlayer();
-
-    if (recordSpeed > 0 && !isVoiceMode) {
-      setPlayerSpeed(recordSpeed);
+    preparingRecording.current = true;
+    try {
+      if (!hasPermission && !(await requestPermission())) return;
+      await stopListening();
+      pausePlayer();
+      mutePlayer();
+      if (recordSpeed > 0 && !isVoiceMode) setPlayerSpeed(recordSpeed);
+      setIsRecordingMode(true);
+      handleResetState();
+      isTransitioningRef.current = true;
+      justRecordedRef.current = true;
+    } finally {
+      preparingRecording.current = false;
     }
-    setIsRecordingMode(true);
-    handleResetState();
-    isTransitioningRef.current = true;
-    justRecordedRef.current = true;
   };
 
   const handleActualStartRecording = async () => {
     if (isVoiceMode) playDing();
     liveTranscriptionResultRef.current = null;
     resetRealtimeTranscript();
-    await startRecording();
+    if (!(await startRecording())) {
+      isTransitioningRef.current = false;
+      setIsRecordingMode(false);
+      setPlayerSpeed(playbackSpeed);
+      unMutePlayer();
+      return;
+    }
     if (recordSpeed > 0 && !isVoiceMode) {
       playSentence();
     }
@@ -1159,11 +960,7 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
     isSlow?: boolean,
   ) => {
     await stopListening();
-    if (isSlow) {
-      setPlayerSpeed(0.7);
-    } else {
-      setPlayerSpeed(playbackSpeed);
-    }
+    setPlayerSpeed(isSlow ? 0.75 : playbackSpeed);
 
     setJustRecorded();
     setIsRecordingMode(false);
@@ -1175,74 +972,45 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
     }
   };
 
-  const handlePlaySnippetSlow = async () => {
-    await stopListening();
-    setJustRecorded();
-    setPlayerSpeed(0.75);
-    setIsRecordingMode(false);
-    handleResetState();
+  const handlePlaySnippetSlow = () => handlePlaySnippetAgain(undefined, true);
 
-    playSentence();
-  };
-
-  const handlePlayPause = useCallback(async () => {
-    const playDisabled =
-      sentenceEnded &&
-      time >= (currentSentenceObject?.words?.at(-1)?.start ?? 0);
-    if (playDisabled && !playerIsPlaying) return;
-
-    await stopListening();
-    if (playerIsPlaying) {
+  // Keep one listener while the player reports time changes.
+  const runSegmentAction = useRef<(action: SegmentAction) => void>(() => {});
+  runSegmentAction.current = (action) => {
+    if (
+      preparingRecording.current ||
+      isRecordingMode ||
+      isRecording ||
+      isProcessing ||
+      isPlayingRecording ||
+      isSettingsVisible ||
+      showWalkthrough ||
+      showSignInModal ||
+      showNoCreditsModal ||
+      !currentVideo ||
+      !navigation.isFocused()
+    )
+      return;
+    if (action === "slow") {
+      void handlePlaySnippetSlow();
+    } else if (playingNow) {
       pausePlayer();
     } else {
-      resumePlayer();
+      void handlePlaySnippetAgain();
     }
-  }, [
-    currentSentenceObject?.words,
-    pausePlayer,
-    playerIsPlaying,
-    resumePlayer,
-    sentenceEnded,
-    stopListening,
-    time,
-  ]);
+  };
 
   useEffect(() => {
-    if (!onPlayPauseHandlerChange) return;
-
-    onPlayPauseHandlerChange(handlePlayPause);
-    return () => onPlayPauseHandlerChange(null);
-  }, [handlePlayPause, onPlayPauseHandlerChange]);
+    onSegmentActionChange((action) => runSegmentAction.current(action));
+    return () => onSegmentActionChange(null);
+  }, [onSegmentActionChange]);
 
   useEffect(() => {
-    if (!isWebScreen || typeof document === "undefined") return;
-
-    const handleSpacebarPlayPause = (event: KeyboardEvent) => {
-      if (event.code !== "Space" && event.key !== " ") return;
-
-      const target = event.target as HTMLElement | null;
-      const tagName = target?.tagName?.toLowerCase();
-      if (
-        tagName === "input" ||
-        tagName === "textarea" ||
-        tagName === "select" ||
-        tagName === "button" ||
-        tagName === "a" ||
-        !!target?.closest?.('[role="button"], [role="textbox"]') ||
-        target?.isContentEditable
-      ) {
-        return;
-      }
-
-      event.preventDefault();
-      handlePlayPause();
-    };
-
-    document.addEventListener("keydown", handleSpacebarPlayPause);
-    return () => {
-      document.removeEventListener("keydown", handleSpacebarPlayPause);
-    };
-  }, [handlePlayPause, isWebScreen]);
+    if (Platform.OS !== "web" || typeof document === "undefined") return;
+    return bindSegmentShortcuts(document, (action) =>
+      runSegmentAction.current(action),
+    );
+  }, []);
 
   const stopRecordingPlayback = useCallback(async () => {
     await stopAudio();
@@ -1267,7 +1035,7 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
   };
 
   const getSegmentDuration = (start, end, recordSpeed: number) => {
-    return (end - start) / recordSpeed;
+    return (end - start) / (recordSpeed || 1);
   };
 
   const handlePlayPhrase = (start, end, _phraseIndex?: number) => {
@@ -1280,35 +1048,9 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
   }
 
   const isMissingPermission = error?.toLowerCase().includes("permission");
-  const currentSentenceTranslationText =
-    sentenceTranslation?.index === currentSentenceIndex
-      ? sentenceTranslation.text
-      : null;
-  const renderPlayerControlsElement = (compact = false) =>
-    isRecordingMode ? null : (
-      <PlayerControls
-        onReplay={() => handlePlaySnippetAgain()}
-        onReplaySlow={handlePlaySnippetSlow}
-        onPlayPause={handlePlayPause}
-        isPlaying={playerIsPlaying}
-        playDisabled={
-          sentenceEnded &&
-          time >= (currentSentenceObject?.words?.at(-1)?.start ?? 0)
-        }
-        segmentText={currentSentenceObject?.text}
-        videoId={parseInt(currentVideo.recordId)}
-        sentenceIndex={currentSentenceIndex}
-        onBeforeAction={stopListening}
-        containerStyle={isWebScreen ? styles.webPlayerControls : undefined}
-        compact={compact}
-      />
-    );
-  const playerControlsElement = renderPlayerControlsElement();
-  const webCompactPlayerControlsElement = isWebScreen
-    ? renderPlayerControlsElement(true)
-    : undefined;
   const settingsButtonsElement = (
     <ShadowSettingsButtons
+      openAbove={!isWebScreen}
       mode={shadowMode}
       onModeChange={setShadowMode}
       onHelpSelect={() => setShowWalkthrough(true)}
@@ -1328,7 +1070,7 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
       }}
       onSettingsPress={() => setIsSettingsVisible(true)}
       showPreviousResults={
-        !isWebScreen && !!previousResults && !isRecordingMode
+        !!previousResults && !isRecordingMode && !accuracyResult
       }
       onPreviousResultsPress={handlePreviousResults}
       previousResultsDisabled={isPlayingRecording}
@@ -1338,55 +1080,86 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
     handleTrashRecording(true);
     handleResetAnswer();
   };
-  const handleRecordingMicPress = () => {
-    if (shadowMode === "stream") {
-      setShowStreamRecordingTooltip(true);
+  const saving = pendingSaves.includes(saveKey);
+  const savedSentence = currentVideo.focusSentences.find(
+    (row) =>
+      row.segment_index === currentSentenceIndex &&
+      row.sentence_index === currentSentenceIndex,
+  );
+  const handleToggleSaved = async () => {
+    if (saving || !currentSentenceObject) return;
+    if (!isSignedIn) {
+      pausePlayer();
+      setAutoplay(false);
+      setShowSignInModal(true);
       return;
     }
-    if (isRecordingMode) {
-      handleSubmitRecording();
-    } else {
-      handleEnterRecordingMode();
+    if (
+      !supabase ||
+      !currentVideo.videoViewId ||
+      (savedSentence && savedSentence.id == null)
+    ) {
+      setError(
+        "Unable to update saved segments. Please reopen the video and try again.",
+      );
+      return;
+    }
+
+    setPendingSaves((keys) => [...keys, saveKey]);
+    setError(null);
+    try {
+      if (savedSentence?.id != null) {
+        setJustSaved(null);
+        await deleteFocusSentence({
+          supabase,
+          videoViewId: currentVideo.videoViewId,
+          id: savedSentence.id,
+        });
+        dispatch(removeFocusSentence(savedSentence.id));
+        return;
+      }
+      const sentence = await saveFocusSentence({
+        supabase,
+        videoViewId: currentVideo.videoViewId,
+        sentenceIndex: currentSentenceIndex,
+        text: currentSentenceObject.text,
+      });
+      dispatch(addFocusSentence(sentence));
+      setJustSaved(saveKey);
+    } catch {
+      setError(
+        savedSentence
+          ? `Could not remove segment ${currentSentenceIndex + 1} from saved segments. Please try again.`
+          : `Could not save segment ${currentSentenceIndex + 1}. Please try again.`,
+      );
+    } finally {
+      setPendingSaves((keys) => keys.filter((key) => key !== saveKey));
     }
   };
-  const renderWebRecordingControlsElement = (compact = false) =>
-    !accuracyResult && !isProcessing ? (
-      <View
-        style={[
-          styles.webRecordingControlsRow,
-          compact && styles.webRecordingControlsRowCompact,
-        ]}
-      >
-        {!!previousResults && !isRecordingMode && (
-          <TouchableOpacity
-            style={[
-              styles.webPreviousResultsButton,
-              compact && styles.webPreviousResultsButtonCompact,
-            ]}
-            onPress={handlePreviousResults}
-            disabled={isPlayingRecording}
-          >
-            <Foundation
-              name="clipboard-notes"
-              size={compact ? 21 : 30}
-              color={isPlayingRecording ? "#9aa4ba" : "#4a69bd"}
-            />
-          </TouchableOpacity>
-        )}
-        <RecordingControls
-          isRecording={isRecordingMode}
-          onTrash={handleRecordingTrashPress}
-          onMic={handleRecordingMicPress}
-          disabled={!hasPermission || isProcessing}
-          showContainer={false}
-          compact={compact}
-        />
-      </View>
-    ) : null;
-  const webRecordingControlsElement = renderWebRecordingControlsElement();
-  const webCompactRecordingControlsElement = isWebScreen
-    ? renderWebRecordingControlsElement(true)
-    : undefined;
+  const recordingControls = (
+    <RecordingControls
+      practice
+      onToggleSaved={handleToggleSaved}
+      saved={!!savedSentence}
+      saving={saving}
+      showSavedMessage={justSaved === saveKey}
+      isRecording={isRecordingMode}
+      showContainer={false}
+      disabled={
+        isProcessing || isPlayingRecording || (isRecordingMode && !isRecording)
+      }
+      onTrash={handleRecordingTrashPress}
+      onMic={() => {
+        if (isRecordingMode) {
+          void handleSubmitRecording();
+        } else if (shadowMode === "stream") {
+          setShowStreamRecordingTooltip(true);
+        } else {
+          void handleEnterRecordingMode();
+        }
+      }}
+    />
+  );
   const sentenceNavElement = (
     <NavSwitcher
       onPrev={() => handleShadowPreviousSentence()}
@@ -1397,13 +1170,18 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
       onPlayClip={onPlayClip}
       videoId={currentVideo.videoId}
       recordId={currentVideo.recordId}
-      style={isWebScreen ? styles.webPanelSentenceNavSwitcher : undefined}
+      style={styles.practiceNavigation}
       showSearchIcon={!isWebScreen}
-      compact={isWebScreen}
+      compact
+      hasSearch={!isRecordingMode}
       navigationDisabled={isRecordingMode}
     >
-      <Text style={styles.segmentNavText}>
-        Segment {currentSentenceIndex + 1} of {currentVideo.sentences.length}
+      <Text style={styles.segmentNavText} numberOfLines={1}>
+        Segment {currentSentenceIndex + 1}
+        <Text style={styles.segmentTotal}>
+          {" "}
+          of {currentVideo.sentences.length}
+        </Text>
       </Text>
     </NavSwitcher>
   );
@@ -1427,50 +1205,25 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
       )}
     </View>
   ) : null;
-  const mobileControlsElement =
-    !isRecordingMode && !accuracyResult && !isProcessing ? (
-      <View style={styles.recordButtonContainer}>
-        {playerControlsElement}
-        {settingsButtonsElement}
-      </View>
-    ) : null;
   const countdownTimerElement = isRecordingMode ? (
-    isWebScreen ? (
-      <WebCountdownTimerContainer>
-        <CountdownTimer
-          onStartRecording={handleActualStartRecording}
-          onStopRecording={handleSubmitRecording}
-          bufferDuration={3}
-          onTrash={undefined}
-          maxRecordingDuration={getSegmentDuration(
-            currentSentenceObject.start,
-            currentSentenceObject.end,
-            recordSpeed,
-          )}
-        />
-      </WebCountdownTimerContainer>
-    ) : (
-      <View style={styles.countdownTimer}>
-        <CountdownTimer
-          onStartRecording={handleActualStartRecording}
-          onStopRecording={handleSubmitRecording}
-          bufferDuration={3}
-          onTrash={() => {
-            handleTrashRecording(true);
-            handleResetAnswer();
-          }}
-          maxRecordingDuration={getSegmentDuration(
-            currentSentenceObject.start,
-            currentSentenceObject.end,
-            recordSpeed,
-          )}
-        />
-      </View>
-    )
+    <View style={isVoiceMode ? styles.countdownTimer : undefined}>
+      <CountdownTimer
+        onStartRecording={handleActualStartRecording}
+        onStopRecording={handleSubmitRecording}
+        indicatorOnly={!isVoiceMode}
+        bufferDuration={3}
+        onTrash={handleRecordingTrashPress}
+        maxRecordingDuration={getSegmentDuration(
+          currentSentenceObject.start,
+          currentSentenceObject.end,
+          recordSpeed,
+        )}
+      />
+    </View>
   ) : null;
   const statusContentElement = isProcessing ? (
     <View style={styles.processingContainer}>
-      <ActivityIndicator size="large" color="#4ade80" />
+      <ActivityIndicator size="large" color="#5559b9" />
       <Text style={styles.processingText}>Analyzing...</Text>
     </View>
   ) : (
@@ -1505,31 +1258,21 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
       playKey={playKey}
       playerSpeed={playerSpeed}
       currentSentence={currentSentenceObject!}
-      playerIsPlaying={playerIsPlaying}
-      isRecording={isRecording}
+      playerIsPlaying={playingNow}
+      isRecording={isRecordingMode}
       localDifficulty={localDifficulty}
       onLocalDifficultyChange={setLocalDifficulty}
       playWordSnippet={handlePlaySnippetAgain}
       vocabCache={vocabCache}
       onVocabCacheUpdate={handleVocabCacheUpdate}
-      layout={isWebScreen ? "webPlayer" : "default"}
-      webPlayerControls={isWebScreen ? playerControlsElement : undefined}
-      webRecordingControls={
-        isWebScreen ? webRecordingControlsElement : undefined
-      }
-      webWidePlayerControls={webCompactPlayerControlsElement}
-      webWideRecordingControls={webCompactRecordingControlsElement}
-      webSentenceNav={isWebScreen ? sentenceNavElement : undefined}
-      webCountdownTimer={isWebScreen ? countdownTimerElement : undefined}
-      webStatusContent={isWebScreen ? statusContentElement : undefined}
-      webLiveTranscript={
-        USE_OPENAI_REALTIME_TRANSCRIPTION && isWebScreen && isRecordingMode
+      segmentNav={sentenceNavElement}
+      recordingControls={recordingControls}
+      recordingStatus={countdownTimerElement}
+      liveTranscript={
+        USE_OPENAI_REALTIME_TRANSCRIPTION && isRecordingMode
           ? liveTranscript
           : ""
       }
-      translationText={currentSentenceTranslationText}
-      isLoadingTranslation={isLoadingInsights}
-      onRequestTranslation={onRequestSentenceTranslation}
     />
   );
   const streamBannerElement =
@@ -1612,21 +1355,17 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
     </ScrollView>
   );
   const contentTabsElement =
-    isVoiceMode && !accuracyResult && !isProcessing
-      ? voiceContentElement
-      : isWebScreen
-        ? memorizeContentElement
-        : accuracyResult || isProcessing
-          ? null
-          : memorizeContentElement;
-  const recordingControlsElement =
-    !accuracyResult && !isProcessing ? (
-      <RecordingControls
-        isRecording={isRecordingMode}
-        onTrash={handleRecordingTrashPress}
-        onMic={handleRecordingMicPress}
-        disabled={!hasPermission || isProcessing}
-      />
+    accuracyResult || isProcessing
+      ? null
+      : isVoiceMode
+        ? voiceContentElement
+        : memorizeContentElement;
+  const mobileControlsElement =
+    !accuracyResult && !isProcessing && !isRecordingMode ? (
+      <View style={styles.recordButtonContainer}>
+        {settingsButtonsElement}
+        {isVoiceMode && recordingControls}
+      </View>
     ) : null;
   const overlaysElement = (
     <>
@@ -1679,24 +1418,6 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
           </Text>
         </TooltipModal>
       )}
-      <TranslationReviewModal
-        segmentDuration={
-          reviewTranslationSentence
-            ? getSegmentDuration(
-                reviewTranslationSentence.start,
-                reviewTranslationSentence.end,
-                recordSpeed,
-              )
-            : 60
-        }
-        visible={reviewType === "translation"}
-        englishTranslation={reviewTranslationSentence?.translation ?? ""}
-        targetText={reviewTranslationSentence?.text ?? ""}
-        targetWords={reviewTranslationSentence?.words ?? []}
-        properNouns={reviewTranslationSentence?.properNouns ?? []}
-        onComplete={proceedAfterReview}
-        onClose={proceedAfterReview}
-      />
       <NoCreditsModal
         visible={showNoCreditsModal}
         onClose={() => setShowNoCreditsModal(false)}
@@ -1723,19 +1444,16 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
     styles,
     errorBanner: errorBannerElement,
     mobileControls: mobileControlsElement,
-    countdownTimer: isWebScreen ? null : countdownTimerElement,
+    countdownTimer: isVoiceMode ? countdownTimerElement : null,
     statusContent: statusContentElement,
     streamBanner: streamBannerElement,
     contentTabs: contentTabsElement,
-    recordingControls: recordingControlsElement,
-    sentenceNav: sentenceNavElement,
-    memorizeContent: memorizeContentElement,
-    playerControls: playerControlsElement,
+    sentenceNav:
+      !isProcessing && (isVoiceMode || accuracyResult)
+        ? sentenceNavElement
+        : null,
     settingsButtons: settingsButtonsElement,
     overlays: overlaysElement,
-    isRecordingMode,
-    showPracticeContent: !accuracyResult && !isProcessing,
-    isPlayerFullscreen,
   };
 
   return isWebScreen ? (
@@ -1753,110 +1471,22 @@ export const styles = StyleSheet.create({
   transcriptContainer: {
     flex: 1,
   },
-  webPracticeLayout: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 24,
-    paddingHorizontal: 24,
-    paddingTop: 12,
-  },
-  webPracticeSide: {
-    flex: 1,
-    minWidth: 0,
-  },
-  webMemorizeColumn: {
-    flex: 2,
-    minWidth: 0,
-  },
-  webControlsColumn: {
-    flex: 1,
-    minWidth: 260,
-    alignItems: "center",
-    gap: 12,
-  },
-  webSettingsButtonsOverlay: {
-    position: "fixed" as any,
-    top: 12,
-    right: 82,
-    zIndex: 200,
-    alignItems: "center",
-  },
-  webFullscreenShadowRoot: {
-    backgroundColor: "transparent",
-  },
-  webPlayerControls: {
-    alignSelf: "auto",
-    flexWrap: "nowrap",
-  },
-  webRecordingControlsRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "center",
-    justifyContent: "flex-end",
-    gap: 24,
-    maxWidth: "100%",
-  },
-  webRecordingControlsRowCompact: {
-    gap: 10,
-  },
-  webPreviousResultsButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#ffffff",
-    borderWidth: 1,
-    borderColor: "rgba(74,105,189,0.18)",
-  },
-  webPreviousResultsButtonCompact: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-  },
-  webPanelSentenceNavSwitcher: {
+  webResults: {
     width: "100%",
-    minHeight: 40,
-    backgroundColor: "#f7f9ff",
+    paddingHorizontal: 4,
+  },
+  practiceNavigation: {
+    width: "100%",
+    maxWidth: 264,
+    alignSelf: "center",
+    backgroundColor: "transparent",
+    paddingHorizontal: 0,
     borderBottomWidth: 0,
-    paddingTop: 5,
-    paddingBottom: 5,
-  },
-  webStatusOverlay: {
-    position: "fixed" as any,
-    top: 52,
-    left: 0,
-    right: 0,
-    height: 480,
-    backgroundColor: "#000",
-    alignItems: "center",
-    justifyContent: "center",
-    zIndex: 40,
-  },
-  webStatusOverlayContent: {
-    width: "min(100%, 850px)" as any,
-    height: "100%",
-    backgroundColor: "white",
-    justifyContent: "center",
-    overflow: "hidden",
+    paddingVertical: 0,
   },
   countdownTimer: {
     marginHorizontal: 16,
     marginVertical: 10,
-  },
-  webCountdownTimer: {
-    width: "100%",
-    maxWidth: 400,
-    alignSelf: "center",
-    marginHorizontal: 0,
-  },
-  webCountdownTimerNarrow: {
-    maxWidth: "100%",
-  },
-  webCountdownTimerWideCompact: {
-    width: "auto",
-    marginVertical: 0,
   },
   instructionContainer: {
     alignItems: "center",
@@ -1908,7 +1538,7 @@ export const styles = StyleSheet.create({
     alignSelf: "center",
     width: "100%",
     maxWidth: 600,
-    marginTop: 8,
+    marginBottom: 10,
     padding: 12,
     backgroundColor: "#ff4757",
     borderRadius: 8,
@@ -1934,7 +1564,14 @@ export const styles = StyleSheet.create({
     fontSize: 14,
   },
   segmentNavText: {
-    opacity: 0.6,
+    color: "#292c50",
+    fontWeight: "700",
+    fontSize: 14,
+    fontVariant: ["tabular-nums"],
+  },
+  segmentTotal: {
+    color: "#626b87",
+    fontWeight: "500",
   },
   cefrBadge: {
     paddingHorizontal: 6,
@@ -1977,9 +1614,11 @@ export const styles = StyleSheet.create({
   },
   processingContainer: {
     alignItems: "center",
-    marginTop: 24,
+    marginTop: 12,
     gap: 12,
-    minHeight: 200,
+    minHeight: 88,
+    borderRadius: 14,
+    backgroundColor: "#f3f5fe",
     justifyContent: "center",
   },
   processingText: {
@@ -1997,9 +1636,12 @@ export const styles = StyleSheet.create({
   recordButtonContainer: {
     width: "100%",
     flexDirection: "row",
+    alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 16,
     paddingVertical: 12,
+    borderTopWidth: 1,
+    borderTopColor: "#dce1f4",
   },
   sentenceNavContainer: {
     flexDirection: "row",

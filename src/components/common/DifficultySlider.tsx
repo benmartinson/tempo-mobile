@@ -61,6 +61,8 @@ const DifficultySlider: React.FC<DifficultySliderProps> = ({
       <View style={[styles.compactContainer, style]}>
         <Text style={styles.compactLabel}>Hints</Text>
         <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="More hints"
           style={[
             styles.compactStepButton,
             difficulty === 0 && styles.compactStepButtonDisabled,
@@ -81,6 +83,9 @@ const DifficultySlider: React.FC<DifficultySliderProps> = ({
             return (
               <TouchableOpacity
                 key={i}
+                accessibilityRole="button"
+                accessibilityLabel={`Hint level ${i + 1} of ${ticks.length}`}
+                accessibilityState={{ selected: isActive }}
                 style={styles.compactTickHitArea}
                 onPress={() => onDifficultyChange(i)}
                 hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
@@ -97,6 +102,8 @@ const DifficultySlider: React.FC<DifficultySliderProps> = ({
           })}
         </View>
         <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Fewer hints"
           style={[
             styles.compactStepButton,
             difficulty === MAX_DIFFICULTY && styles.compactStepButtonDisabled,
@@ -121,7 +128,7 @@ const DifficultySlider: React.FC<DifficultySliderProps> = ({
             accessibilityLabel="Reset revealed words"
             hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
           >
-            <MaterialIcons name="refresh" size={14} color="#32405f" />
+            <MaterialIcons name="refresh" size={17} color="#525b89" />
           </TouchableOpacity>
         )}
       </View>
@@ -254,42 +261,34 @@ const styles = StyleSheet.create({
     minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 14,
-    backgroundColor: "rgba(255,255,255,0.72)",
-    borderWidth: 1,
-    borderColor: "rgba(74,105,189,0.2)",
+    gap: 7,
+    paddingVertical: 4,
   },
   compactLabel: {
-    color: "#32405f",
-    fontSize: 11,
+    color: "#3d4363",
+    fontSize: 13,
     fontWeight: "700",
     flexShrink: 0,
   },
   compactStepButton: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#ffffff",
-    borderWidth: 1,
-    borderColor: "rgba(74,105,189,0.18)",
+    backgroundColor: "#f0f2fb",
   },
   compactStepButtonDisabled: {
     opacity: 0.45,
   },
   compactResetButton: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
+    width: 30,
+    height: 26,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#ffffff",
-    borderWidth: 1,
-    borderColor: "rgba(74,105,189,0.18)",
+    borderLeftWidth: 1,
+    borderLeftColor: "#e1e4f1",
+    paddingLeft: 6,
   },
   compactTrack: {
     flex: 1,
@@ -301,19 +300,20 @@ const styles = StyleSheet.create({
   },
   compactTickHitArea: {
     flex: 1,
-    paddingVertical: 7,
+    height: 30,
+    justifyContent: "center",
   },
   compactTick: {
-    height: 4,
+    height: 5,
     borderRadius: 4,
-    backgroundColor: "rgba(50,64,95,0.18)",
+    backgroundColor: "#e1e5f2",
   },
   compactTickFilled: {
-    backgroundColor: "rgba(74,105,189,0.38)",
+    backgroundColor: "#999fe0",
   },
   compactTickActive: {
-    height: 8,
-    backgroundColor: "#4a69bd",
+    height: 9,
+    backgroundColor: "#5559b9",
   },
 });
 

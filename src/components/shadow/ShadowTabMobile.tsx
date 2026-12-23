@@ -1,5 +1,7 @@
 import React from "react";
 import { View } from "react-native";
+import { useVideoPractice } from "../common/WordExamples";
+import { PracticeSurface } from "./PracticeSurface";
 import { ShadowTabLayoutProps } from "./ShadowTabLayoutTypes";
 
 const ShadowTabMobile: React.FC<ShadowTabLayoutProps> = ({
@@ -11,22 +13,21 @@ const ShadowTabMobile: React.FC<ShadowTabLayoutProps> = ({
   statusContent,
   streamBanner,
   contentTabs,
-  recordingControls,
   overlays,
 }) => {
+  const practice = useVideoPractice();
   return (
     <>
       <View style={styles.container}>
-        {errorBanner}
-        {sentenceNav}
-        {mobileControls}
-        {countdownTimer}
-        <View style={styles.transcriptContainer}>
+        <PracticeSurface>
+          {errorBanner}
+          {sentenceNav}
+          {countdownTimer}
           {statusContent}
           {streamBanner}
           {contentTabs}
-        </View>
-        {recordingControls}
+        </PracticeSurface>
+        {!practice?.wordTranslation && mobileControls}
       </View>
       {overlays}
     </>

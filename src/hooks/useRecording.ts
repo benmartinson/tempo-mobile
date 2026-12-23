@@ -27,7 +27,7 @@ export interface UseRecordingReturn {
   passedSilenceThreshold: boolean;
   requestPermission: () => Promise<boolean>;
   getRecorderUri: () => string | null;
-  startRecording: () => Promise<void>;
+  startRecording: () => Promise<boolean>;
   stopRecording: (userTrashed?: boolean) => Promise<string | null>;
   cleanup: () => Promise<void>;
 }
@@ -125,7 +125,7 @@ export const useRecording = (
     if (!hasPermission) {
       const granted = await requestPermission();
       if (!granted) {
-        return;
+        return false;
       }
     }
 
@@ -142,12 +142,19 @@ export const useRecording = (
       recorder.record();
       setIsRecording(true);
       activateKeepAwakeAsync("recording");
+      return true;
     } catch (err) {
       console.error("Failed to start recording:", err);
       onErrorRef.current?.("Failed to start recording. Please try again.");
-      cleanup();
+      await cleanup();
+      if (!options.skipAudioModeChange) {
+        await setAudioModeForRecording(false).catch((error) =>
+          console.warn("Could not restore playback mode:", error),
+        );
+      }
+      return false;
     }
-  }, [hasPermission, cleanup, requestPermission]);
+  }, [hasPermission, cleanup, requestPermission, options.skipAudioModeChange]);
 
   const stopRecording = useCallback(
     async (userTrashed: boolean = false): Promise<string | null> => {

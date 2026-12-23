@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   searchTranscriptPhrase,
+  searchTranscriptWord,
   type TranscriptPhraseMatch,
 } from "../../requests";
 import type { Video } from "../../types";
@@ -19,6 +20,7 @@ interface UseClipMatcherParams {
   transcriptSourceVideo: Video | null;
   transcriptSourceSegmentRange: TranscriptSourceSegmentRange | null;
   localClipMatch?: TranscriptPhraseMatch | null;
+  wordSourceVideoId?: string;
   resetKey?: string;
 }
 
@@ -29,6 +31,7 @@ export const useClipMatcher = ({
   transcriptSourceVideo,
   transcriptSourceSegmentRange,
   localClipMatch,
+  wordSourceVideoId,
   resetKey = "",
 }: UseClipMatcherParams) => {
   const [matches, setMatches] = useState<TranscriptPhraseMatch[]>([]);
@@ -129,6 +132,40 @@ export const useClipMatcher = ({
   }, [clearClipMatches, resetKey]);
 
   useEffect(() => {
+    if (wordSourceVideoId && activeSearchPhrase) {
+      const controller = new AbortController();
+      const { signal } = controller;
+      clearClipMatches();
+      setSelectedMatchPhrase(activeSearchPhrase);
+      setIsSearchingPhrase(true);
+      searchTranscriptWord({
+        supabase: publicSupabase,
+        word: activeSearchPhrase,
+        videos: targetLanguageVideos,
+        currentVideoId: wordSourceVideoId,
+        signal,
+      })
+        .then((results) => {
+          if (signal.aborted) return;
+          setMatches(results);
+          const first = results[0];
+          if (!first) return;
+          setSelectedMatch(first);
+          setPlayerTime(first.start);
+          setPlayerRefreshKey((key) => key + 1);
+        })
+        .catch(() => {
+          if (!signal.aborted) setPhraseError("Clip search unavailable.");
+        })
+        .finally(() => {
+          if (!signal.aborted) setIsSearchingPhrase(false);
+        });
+      return () => {
+        controller.abort();
+        clearPlaybackTimeouts();
+      };
+    }
+
     if (localClipMatch) {
       let cancelled = false;
       const requestedPhrase = activeSearchPhrase.trim();
@@ -329,9 +366,11 @@ export const useClipMatcher = ({
     };
   }, [
     activeSearchPhrase,
+    clearClipMatches,
     clearPlaybackTimeouts,
     localClipMatch,
     localClipMatchKey,
+    wordSourceVideoId,
     publicSupabase,
     queueMatchPlayback,
     resetKey,

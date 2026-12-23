@@ -1,43 +1,25 @@
-import React, {
-  useState,
-  useEffect,
-  useMemo,
-  useRef,
-  useCallback,
-} from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   View,
   StyleSheet,
-  Keyboard,
   Platform,
-  LayoutAnimation,
   UIManager,
-  TouchableOpacity,
+  Pressable,
   Text,
   AppState,
-  useWindowDimensions,
 } from "react-native";
 import { useSelector, useDispatch } from "react-redux";
-import { useAuth } from "@clerk/clerk-expo";
 import { useSupabaseWithClerk } from "../../../utils/supabase";
-import {
-  AutoReviewDetails,
-  AutoShadowDetails,
-  RootState,
-  SegmentWord,
-} from "../../types";
-import { loadSentenceInsights } from "../../requests";
+import { RootState, SegmentWord } from "../../types";
 import {
   setSentenceByTime,
   setCurrentSentence as setCurrentSentenceAction,
   refreshVideoPlayer as refreshVideoPlayerAction,
 } from "../../store/actions/dataActions";
-import YouTubePlayer, { YouTubePlayerHandle } from "./YouTubePlayer";
+import YouTubePlayer from "./YouTubePlayer";
+import { useVideoPractice } from "./WordExamples";
 import ShadowTab from "../shadow/ShadowTab";
-import { isWebScreenWidth, stripPunctuation } from "../../helpers/helpers";
-import SlideModal from "./SlideModal";
-import { SPANISH_PREPOSITIONS, SPANISH_PRONOUNS } from "../../constants";
-import MaterialIcons from "@expo/vector-icons/MaterialIcons";
+import type { SegmentAction } from "../shadow/segmentShortcuts";
 
 if (
   Platform.OS === "android" &&
@@ -47,7 +29,13 @@ if (
 }
 
 const SelectedVideoPage: React.FC = () => {
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const {
+    playerHeight,
+    setNavOffset,
+    wordTranslation,
+    primaryPlayer: playerRef,
+    examplePlayer,
+  } = useVideoPractice()!;
   const currentVideo = useSelector((state: RootState) => state.currentVideo);
   const videoRefreshKey = useSelector(
     (state: RootState) => state.videoRefreshKey,
@@ -59,16 +47,17 @@ const SelectedVideoPage: React.FC = () => {
   const signInScreenOpen = useSelector(
     (state: RootState) => state.signInScreenOpen,
   );
-  const translationLanguage = useSelector(
-    (state: RootState) => state.userSettings.translationLanguage,
-  );
-
-  const [autoShadowDetails, setAutoShadowDetails] =
-    useState<AutoShadowDetails | null>(null);
   const [playerMuted, setPlayerMuted] = useState(false);
-  const [isAppFullscreen, setIsAppFullscreen] = useState(false);
-  const playPauseHandlerRef = useRef<(() => void | Promise<void>) | null>(null);
-  const isWebScreen = isWebScreenWidth(windowWidth);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const segmentActionRef = useRef<((action: SegmentAction) => void) | null>(
+    null,
+  );
+  const registerSegmentAction = useCallback(
+    (handler: ((action: SegmentAction) => void) | null) => {
+      segmentActionRef.current = handler;
+    },
+    [],
+  );
 
   // Refresh player when app returns from background
   useEffect(() => {
@@ -80,57 +69,8 @@ const SelectedVideoPage: React.FC = () => {
     return () => subscription.remove();
   }, [dispatch]);
 
-  useEffect(() => {
-    if (Platform.OS !== "web") return;
-
-    const handleFullscreenChange = () => {
-      setIsAppFullscreen(
-        document.fullscreenElement?.id === "selected-video-fullscreen-root",
-      );
-    };
-
-    document.addEventListener("fullscreenchange", handleFullscreenChange);
-    return () => {
-      document.removeEventListener("fullscreenchange", handleFullscreenChange);
-    };
-  }, []);
-
-  const handleToggleAppFullscreen = useCallback(async () => {
-    if (Platform.OS !== "web") return;
-
-    const fullscreenDocument = document as Document & {
-      webkitExitFullscreen?: () => Promise<void>;
-    };
-    const fullscreenRoot = document.getElementById(
-      "selected-video-fullscreen-root",
-    ) as
-      | (HTMLElement & { webkitRequestFullscreen?: () => Promise<void> })
-      | null;
-
-    try {
-      if (document.fullscreenElement) {
-        if (document.exitFullscreen) {
-          await document.exitFullscreen();
-        } else {
-          await fullscreenDocument.webkitExitFullscreen?.();
-        }
-      } else if (fullscreenRoot) {
-        if (fullscreenRoot.requestFullscreen) {
-          await fullscreenRoot.requestFullscreen();
-        } else {
-          await fullscreenRoot.webkitRequestFullscreen?.();
-        }
-      }
-    } catch (err) {
-      console.warn("Could not toggle fullscreen", err);
-    }
-  }, []);
-
   const [time, setTime] = useState<number>(0);
   const [playKey, setPlayKey] = useState(0);
-  const [isConfirmingStartOver, setIsConfirmingStartOver] =
-    useState<boolean>(false);
-
   const setCurrentSentence = useCallback(
     (next: React.SetStateAction<number>) => {
       dispatch(setCurrentSentenceAction(next));
@@ -138,135 +78,42 @@ const SelectedVideoPage: React.FC = () => {
     [dispatch],
   );
   const currentSentenceIndex = currentVideo ? currentVideo.currentSentence : 0;
-  const currentSentenceObject = currentVideo
-    ? { ...currentVideo.sentences[currentSentenceIndex] }
-    : null;
+  const currentSentenceObject = currentVideo?.sentences[currentSentenceIndex];
 
-  // Translation insights state (shared across tabs)
+  // Scoring can use cached names without requesting a sentence translation.
   const supabase = useSupabaseWithClerk();
-
-  const userSettings = useSelector((state: RootState) => state.userSettings);
-  const [isLoadingInsights, setIsLoadingInsights] = useState<boolean>(true);
   const [orderedCharacters, setOrderedCharacters] = useState<string[]>([]);
-  const [sentenceTranslation, setSentenceTranslation] = useState<{
-    index: number;
-    text: string | null;
-  } | null>(null);
-  const insightsRequestRef = useRef(0);
-
-  const hintWords = useMemo(() => {
-    const sentenceWords = currentSentenceObject?.words || [];
-    if (sentenceWords.length === 0) return [];
-    const uniqueWords = [
-      ...new Map(sentenceWords.map((sw) => [sw.word, sw])).values(),
-    ];
-
-    const properNounSet = new Set(
-      orderedCharacters.map((name) => name.toLowerCase()),
-    );
-
-    const result: SegmentWord[] = uniqueWords
-      .filter((sw) => {
-        const normalized = stripPunctuation(sw.word.toLowerCase()).trim();
-        return (
-          normalized.length > 3 &&
-          !SPANISH_PREPOSITIONS.includes(normalized) &&
-          !SPANISH_PRONOUNS.includes(normalized) &&
-          !properNounSet.has(normalized)
-        );
-      })
-      .map((sw) => ({
-        ...sw,
-        word: stripPunctuation(sw.word).trim(),
-      }))
-      .sort((a, b) => a.frequency - b.frequency);
-
-    return result;
-  }, [currentSentenceObject.start, orderedCharacters]);
-
-  const orderCharactersByAppearance = (properNouns: string[], text: string) => {
-    const textWords = text.split(/\s+/);
-    const ordered: string[] = [];
-    for (const word of textWords) {
-      const cleanWord = word.replace(/[.,!?¿¡;:"""''()]/g, "");
-      for (const noun of properNouns) {
-        if (cleanWord.toLowerCase() === noun.toLowerCase()) {
-          ordered.push(noun);
-        }
-      }
-    }
-    return ordered;
-  };
-
-  const loadTranslationInsights = useCallback(async () => {
-    if (!currentSentenceObject?.text || !supabase || !currentVideo) {
-      setOrderedCharacters([]);
-      setSentenceTranslation(null);
-      setIsLoadingInsights(false);
-      return;
-    }
-
-    if (!translationLanguage) {
-      setOrderedCharacters([]);
-      setSentenceTranslation(null);
-      setIsLoadingInsights(true);
-      return;
-    }
-
-    const requestId = insightsRequestRef.current + 1;
-    insightsRequestRef.current = requestId;
-    const requestedSentenceIndex = currentSentenceIndex;
-    const requestedSentenceText = currentSentenceObject.text;
-
-    setIsLoadingInsights(true);
-    setOrderedCharacters([]);
-    setSentenceTranslation(null);
-
-    try {
-      const result = await loadSentenceInsights({
-        supabase,
-        sentenceText: requestedSentenceText,
-        videoRecordId: currentVideo.recordId,
-        sentenceIndex: requestedSentenceIndex,
-        translationLanguage,
-      });
-
-      if (insightsRequestRef.current !== requestId) return;
-
-      if (result.properNouns.length > 0) {
-        const ordered = orderCharactersByAppearance(
-          result.properNouns,
-          requestedSentenceText,
-        );
-        setOrderedCharacters(ordered);
-      }
-
-      setSentenceTranslation({
-        index: requestedSentenceIndex,
-        text: result.translation,
-      });
-    } catch (err) {
-      if (insightsRequestRef.current !== requestId) return;
-      console.error("Failed to load translation insights:", err);
-    } finally {
-      if (insightsRequestRef.current === requestId) {
-        setIsLoadingInsights(false);
-      }
-    }
-  }, [
-    currentSentenceObject?.text,
-    supabase,
-    currentVideo,
-    currentSentenceIndex,
-    translationLanguage,
-  ]);
-
+  const recordId = currentVideo?.recordId;
+  const segmentKey =
+    supabase && recordId ? `${recordId}:${currentSentenceIndex}` : null;
+  const [loadedSegmentKey, setLoadedSegmentKey] = useState<string | null>(null);
   useEffect(() => {
-    if (!currentSentenceIndex && currentSentenceIndex !== 0) {
+    let cancelled = false;
+    setOrderedCharacters([]);
+    if (!supabase || !recordId) {
+      setLoadedSegmentKey(null);
       return;
     }
-    loadTranslationInsights();
-  }, [currentSentenceIndex, loadTranslationInsights]);
+    const loadNames = async () => {
+      try {
+        const { data } = await supabase
+          .from("sentence_insights")
+          .select("proper_nouns")
+          .eq("video_id", recordId)
+          .eq("sentence_index", currentSentenceIndex)
+          .maybeSingle();
+        if (!cancelled) setOrderedCharacters(data?.proper_nouns ?? []);
+      } catch (error) {
+        console.warn("Could not load cached names:", error);
+      } finally {
+        if (!cancelled) setLoadedSegmentKey(segmentKey);
+      }
+    };
+    void loadNames();
+    return () => {
+      cancelled = true;
+    };
+  }, [supabase, recordId, currentSentenceIndex, segmentKey]);
 
   const getEndPadding = useCallback(
     (sentenceIndex: number) => {
@@ -290,9 +137,6 @@ const SelectedVideoPage: React.FC = () => {
     [currentVideo?.sentences],
   );
 
-  const [showVideo, setShowVideo] = useState<boolean>(true);
-  const [clipRefreshKey, setClipRefreshKey] = useState(0);
-
   // Player state
   const [playerSpeed, _setPlayerSpeed] = useState<number>(1);
   const setPlayerSpeed = useCallback((speed: number) => {
@@ -300,6 +144,8 @@ const SelectedVideoPage: React.FC = () => {
     playerRef.current?.setSpeed(speed);
   }, []);
   const [autoplay, setAutoplay] = useState<boolean>(true);
+  // Controls and word highlighting need live events, before the voice-mode cooldown.
+  const [playingNow, setPlayingNow] = useState(false);
   const [playerIsPlaying, setPlayerIsPlaying] = useState<boolean>(false);
   const playingStateQueueRef = useRef<boolean[]>([]);
   const playingStateTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -338,16 +184,11 @@ const SelectedVideoPage: React.FC = () => {
     }, 1500);
   }, []);
 
-  // Player ref for injecting play/pause commands without reloading
-  const playerRef = useRef<YouTubePlayerHandle>(null);
-  const currentClipSnippetRef = useRef<{ start: number; end: number } | null>(
-    null,
-  );
-
   // Seek detection refs
   const prevTimeRef = useRef<number>(-1);
-  const isTransitioningRef = useRef<boolean>(false);
-  const timeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const pendingSeekRef = useRef<{ start: number; requestedAt: number } | null>(
+    null,
+  );
   const stallTimerRef = useRef<NodeJS.Timeout | null>(null);
   const startStallTimerRef = useRef<() => void>(() => {});
   const [shadowMode, setShadowMode] = useState<"shadow" | "stream" | "voice">(
@@ -367,11 +208,24 @@ const SelectedVideoPage: React.FC = () => {
   }, [shadowMode]);
 
   const handleSetTime = (newTime: number, force = false) => {
+    const seek = pendingSeekRef.current;
+    if (seek && !force) {
+      // Ignore reports still coming from the previous position, but use the
+      // first plausible sample immediately. Allow for pre-roll and seek jitter.
+      const elapsed = (Date.now() - seek.requestedAt) / 1000;
+      if (
+        elapsed < 2 &&
+        (newTime < seek.start - 0.5 ||
+          newTime > seek.start + elapsed * playerSpeed + 0.5)
+      ) {
+        return;
+      }
+      pendingSeekRef.current = null;
+    }
     if (stallTimerRef.current) {
       clearTimeout(stallTimerRef.current);
       stallTimerRef.current = null;
     }
-    if (isTransitioningRef.current && !force) return;
 
     const prevTime = prevTimeRef.current;
     prevTimeRef.current = newTime;
@@ -387,15 +241,11 @@ const SelectedVideoPage: React.FC = () => {
       if (newTime === 0 && currentSentenceObject?.index > 0) {
         return;
       }
-      setIsConfirmingStartOver(false);
-      isTransitioningRef.current = true;
-      console.log("transitioning to new time", newTime);
+      pendingSeekRef.current = { start: newTime, requestedAt: Date.now() };
+      prevTimeRef.current = -1;
       dispatch(setSentenceByTime(newTime));
       dispatch(refreshVideoPlayerAction());
       setTime(newTime);
-      setTimeout(() => {
-        isTransitioningRef.current = false;
-      }, 1500);
       return;
     }
     // Ignore time before sentence start
@@ -414,111 +264,71 @@ const SelectedVideoPage: React.FC = () => {
     setTime(newTime);
   };
 
-  const handleTransition = () => {
-    if (timeoutRef.current) {
-      clearTimeout(timeoutRef.current);
-      timeoutRef.current = null;
-    }
-    isTransitioningRef.current = true;
-    timeoutRef.current = setTimeout(() => {
-      isTransitioningRef.current = false;
-      timeoutRef.current = null;
-    }, 2000);
-  };
-
-  const handleNextSentence = useCallback(() => {
-    if (currentSentenceObject?.index === currentVideo?.sentences.length - 1) {
-      return;
-    }
-
-    handleTransition();
-    const next = currentVideo?.sentences[currentSentenceObject?.index + 1];
-    setCurrentSentence(next?.index);
-    setTime(next?.start);
-    prevTimeRef.current = -1;
-    setPlayerIsPlaying(true);
-    if (shadowMode === "stream") {
-      playerRef.current?.disableClipEnforcement();
-    } else {
-      playerRef.current?.setClip(
-        (next?.start ?? 0) - getStartPadding(next?.index ?? 0),
-        (next?.end ?? 0) + getEndPadding(next?.index ?? 0),
-      );
-    }
-    playerRef.current?.seekAndPlay(
-      (next?.start ?? 0) - getStartPadding(next?.index ?? 0),
-    );
-    startStallTimerRef.current();
-  }, [
-    currentSentenceObject?.index,
-    currentVideo?.sentences.length,
-    getEndPadding,
-    getStartPadding,
-  ]);
-
-  const handlePreviousSentence = useCallback(
-    (n = 1) => {
-      if (currentSentenceObject?.index === 0) {
-        return;
-      }
-      handleTransition();
-
-      const targetIndex = Math.max(0, currentSentenceObject?.index - n);
-      const target = currentVideo?.sentences[targetIndex];
-      setCurrentSentence(target?.index);
-      setTime(target?.start);
+  const seekAndPlay = useCallback(
+    (start: number) => {
+      pendingSeekRef.current = { start, requestedAt: Date.now() };
       prevTimeRef.current = -1;
+      setTime(start);
       setPlayerIsPlaying(true);
+      playerRef.current?.seekAndPlay(start);
+      startStallTimerRef.current();
+    },
+    [playerRef],
+  );
+
+  const playSentenceAt = useCallback(
+    (index: number) => {
+      const target = currentVideo?.sentences[index];
+      if (!target) return;
+      if (index !== currentSentenceIndex) setCurrentSentence(index);
+
+      const start = Math.max(0, target.start - getStartPadding(index));
       if (shadowMode === "stream") {
         playerRef.current?.disableClipEnforcement();
       } else {
-        playerRef.current?.setClip(
-          (target?.start ?? 0) - getStartPadding(target?.index ?? 0),
-          (target?.end ?? 0) + getEndPadding(target?.index ?? 0),
-        );
+        playerRef.current?.setClip(start, target.end + getEndPadding(index));
       }
-      playerRef.current?.seekAndPlay(
-        (target?.start ?? 0) - getStartPadding(target?.index ?? 0),
-      );
-      startStallTimerRef.current();
+      seekAndPlay(start);
     },
-    [currentSentenceObject?.index, currentVideo?.sentences],
+    [
+      currentSentenceIndex,
+      currentVideo?.sentences,
+      getStartPadding,
+      getEndPadding,
+      playerRef,
+      seekAndPlay,
+      shadowMode,
+      setCurrentSentence,
+    ],
+  );
+
+  const handleNextSentence = useCallback(() => {
+    playSentenceAt(currentSentenceIndex + 1);
+  }, [currentSentenceIndex, playSentenceAt]);
+
+  const handlePreviousSentence = useCallback(
+    (n = 1) => {
+      if (currentSentenceIndex > 0) {
+        playSentenceAt(Math.max(0, currentSentenceIndex - n));
+      }
+    },
+    [currentSentenceIndex, playSentenceAt],
   );
 
   const playSentence = useCallback(() => {
-    handleTransition();
     setAutoplay(true);
-    setTime(currentSentenceObject?.start);
     setPlayKey((k) => k + 1);
-    prevTimeRef.current = -1;
-    setPlayerIsPlaying(true);
-    currentClipSnippetRef.current = null;
-    const startPad = getStartPadding(currentSentenceIndex);
-    playerRef.current?.setClip(
-      (currentSentenceObject?.start ?? 0) - startPad,
-      shadowMode === "stream"
-        ? undefined
-        : (currentSentenceObject?.end ?? 0) +
-            getEndPadding(currentSentenceIndex),
-    );
-    playerRef.current?.seekAndPlay(
-      (currentSentenceObject?.start ?? 0) - startPad,
-    );
-    startStallTimerRef.current();
-  }, [currentSentenceObject?.start, shadowMode]);
+    playSentenceAt(currentSentenceIndex);
+  }, [currentSentenceIndex, playSentenceAt]);
 
   const playClipSnippet = useCallback(
     (start: number, end: number) => {
       setAutoplay(true);
-      handleTransition();
-      setTime(start);
-      prevTimeRef.current = -1;
-      setPlayerIsPlaying(true);
-      playerRef.current?.setClip(start, end);
-      playerRef.current?.seekAndPlay(start);
-      startStallTimerRef.current();
+      const clipStart = Math.max(0, start);
+      playerRef.current?.setClip(clipStart, end);
+      seekAndPlay(clipStart);
     },
-    [currentSentenceObject?.start],
+    [seekAndPlay],
   );
 
   const refreshPlayer = useCallback(() => {
@@ -546,44 +356,16 @@ const SelectedVideoPage: React.FC = () => {
   const handlePlayClip = useCallback((start) => {
     console.log("playing clip", start);
     setAutoplay(true);
-    handleTransition();
     handleSetTime(start, true);
   }, []);
 
-  const effectiveRefreshKey = videoRefreshKey + clipRefreshKey;
   const startTimeForPlayer = time;
 
   const pausePlayer = useCallback(() => {
     userPressedPlayPause.current = true;
+    examplePlayer.current?.pause();
     playerRef.current?.pause();
-  }, [playerRef]);
-
-  const playPlayer = useCallback(() => {
-    userPressedPlayPause.current = true;
-    playerRef.current?.play();
-  }, [playerRef]);
-
-  const togglePlayer = useCallback(() => {
-    userPressedPlayPause.current = true;
-    playerRef.current?.togglePlayback();
-  }, [playerRef]);
-
-  const handlePlayPauseHandlerChange = useCallback(
-    (handler: (() => void | Promise<void>) | null) => {
-      playPauseHandlerRef.current = handler;
-    },
-    [],
-  );
-
-  const handlePlayerSurfacePress = useCallback(() => {
-    const handlePlayPause = playPauseHandlerRef.current;
-    if (handlePlayPause) {
-      void handlePlayPause();
-      return;
-    }
-
-    togglePlayer();
-  }, [togglePlayer]);
+  }, [playerRef, examplePlayer]);
 
   const mutePlayer = useCallback(() => {
     setPlayerMuted(true);
@@ -595,34 +377,21 @@ const SelectedVideoPage: React.FC = () => {
     playerRef.current?.unMute();
   }, []);
 
-  if (!currentVideo) return null;
+  if (!currentVideo || !currentSentenceObject) return null;
 
-  const startTime =
-    (currentSentenceObject?.start ?? 0) - getStartPadding(currentSentenceIndex);
+  const startTime = Math.max(
+    0,
+    currentSentenceObject.start - getStartPadding(currentSentenceIndex),
+  );
   const endTime =
     (currentSentenceObject?.end ?? 0) + getEndPadding(currentSentenceIndex);
-  const playerHeight = isWebScreen
-    ? Math.max(520, Math.round(windowHeight * 0.74))
-    : windowWidth > 600
-      ? Math.round((windowWidth * 9) / 16)
-      : 230;
 
   return (
     <View
-      nativeID="selected-video-fullscreen-root"
-      style={[
-        styles.container,
-        isWebScreen && isAppFullscreen && styles.webFullscreenContainer,
-      ]}
+      style={styles.container}
+      onLayout={(event) => setNavOffset(event.nativeEvent.layout.y)}
     >
-      <View
-        style={[
-          styles.videoContainer,
-          { height: playerHeight },
-          isWebScreen && isAppFullscreen && styles.webFullscreenVideoContainer,
-          !showVideo && { height: 0, marginTop: 0 },
-        ]}
-      >
+      <View style={[styles.videoContainer, { height: playerHeight }]}>
         <YouTubePlayer
           ref={playerRef}
           videoId={currentVideo.videoId}
@@ -634,43 +403,48 @@ const SelectedVideoPage: React.FC = () => {
             end: endTime,
           }}
           autoplay={autoplay}
-          refreshKey={effectiveRefreshKey}
+          hideWebCaptions
+          refreshKey={videoRefreshKey}
           setTime={handleSetTime}
           muted={playerMuted}
           playbackSpeed={playerSpeed}
           startTime={startTimeForPlayer}
-          onPlayingStateChange={handlePlayingStateChange}
-          onPress={handlePlayerSurfacePress}
-          webFillContainer={isWebScreen && isAppFullscreen}
+          onPlayingStateChange={(playing) => {
+            setPlayingNow(playing);
+            if (playing) examplePlayer.current?.pause();
+            handlePlayingStateChange(playing);
+          }}
         />
-        {isWebScreen && isAppFullscreen && showVideo && (
-          <TouchableOpacity
-            style={styles.webFullscreenVideoClickLayer}
-            onPress={handlePlayerSurfacePress}
-            activeOpacity={1}
-          />
-        )}
-        {isWebScreen && showVideo && !isAppFullscreen && (
-          <TouchableOpacity
-            style={styles.webFullscreenButton}
-            onPress={handleToggleAppFullscreen}
-            activeOpacity={0.82}
-          >
-            <MaterialIcons
-              name={isAppFullscreen ? "fullscreen-exit" : "fullscreen"}
-              size={22}
-              color="#ffffff"
-            />
-          </TouchableOpacity>
-        )}
+        <Pressable
+          style={styles.replaySurface}
+          accessibilityRole="button"
+          accessibilityLabel={playingNow ? "Pause video" : "Replay segment"}
+          nativeID="segment-replay-surface"
+          onPress={() => segmentActionRef.current?.("toggle")}
+          onHoverIn={() => setShowShortcuts(true)}
+          onHoverOut={() => setShowShortcuts(false)}
+        >
+          {showShortcuts && (
+            <View pointerEvents="none" style={styles.shortcutBubble}>
+              <Text style={styles.shortcutText}>
+                <Text style={styles.shortcutKey}>Click video</Text> or press{" "}
+                <Text style={styles.shortcutKey}>Space</Text>{" "}
+                {playingNow ? "to pause" : "to replay the segment"}
+              </Text>
+              <Text style={styles.shortcutText}>
+                <Text style={styles.shortcutKey}>Return</Text> to replay at
+                0.75×
+              </Text>
+              {!wordTranslation && (
+                <Text style={styles.shortcutText}>
+                  <Text style={styles.shortcutKey}>Microphone</Text> to record
+                </Text>
+              )}
+            </View>
+          )}
+        </Pressable>
       </View>
-      <View
-        pointerEvents={isWebScreen && isAppFullscreen ? "box-none" : "auto"}
-        style={[
-          styles.shadowContainer,
-          isWebScreen && isAppFullscreen && styles.webFullscreenShadowContainer,
-        ]}
-      >
+      <View style={styles.shadowContainer}>
         <ShadowTab
           time={time}
           playKey={playKey}
@@ -679,69 +453,24 @@ const SelectedVideoPage: React.FC = () => {
           playSentence={playSentence}
           setPlayerSpeed={setPlayerSpeed}
           pausePlayer={pausePlayer}
-          resumePlayer={playPlayer}
           playWordSnippet={(word: SegmentWord) =>
             playClipSnippet(word.start - 0.3, word.end + 0.3)
           }
-          isPlayingWordSnippet={!!currentClipSnippetRef.current}
-          hintWords={hintWords}
           onPlayClip={handlePlayClip}
           playClipSnippet={playClipSnippet}
           playerIsPlaying={playerIsPlaying}
+          playingNow={playingNow}
           playerSpeed={playerSpeed}
-          isLoadingInsights={isLoadingInsights}
+          isLoadingInsights={loadedSegmentKey !== segmentKey}
           orderedCharacters={orderedCharacters}
-          sentenceTranslation={sentenceTranslation}
-          autoShadowDetails={autoShadowDetails}
-          onAutoShadowHandled={() => setAutoShadowDetails(null)}
           mutePlayer={mutePlayer}
           unMutePlayer={unMutePlayer}
           shadowMode={shadowMode}
           setShadowMode={setShadowMode}
           setAutoplay={setAutoplay}
-          isPlayerFullscreen={isWebScreen && isAppFullscreen}
-          onRequestSentenceTranslation={loadTranslationInsights}
-          onPlayPauseHandlerChange={handlePlayPauseHandlerChange}
+          onSegmentActionChange={registerSegmentAction}
         />
       </View>
-      {isWebScreen && showVideo && isAppFullscreen && (
-        <TouchableOpacity
-          style={styles.webFullscreenButton}
-          onPress={handleToggleAppFullscreen}
-          activeOpacity={0.82}
-        >
-          <MaterialIcons name="fullscreen-exit" size={22} color="#ffffff" />
-        </TouchableOpacity>
-      )}
-
-      {isConfirmingStartOver && (
-        <SlideModal
-          visible={isConfirmingStartOver}
-          onRequestClose={() => setIsConfirmingStartOver(false)}
-          title="Confirm Restart"
-        >
-          <Text style={styles.confirmStartOverText}>
-            Do you want to start over from the beginning of the video?
-          </Text>
-          <View style={styles.buttonContainer}>
-            <TouchableOpacity
-              style={styles.yesButton}
-              onPress={() => {
-                setIsConfirmingStartOver(false);
-                playPlayer();
-              }}
-            >
-              <Text style={styles.yesButtonText}>Yes, Start Over</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.noButton}
-              onPress={() => setIsConfirmingStartOver(false)}
-            >
-              <Text style={styles.noButtonText}>No, Stay Here</Text>
-            </TouchableOpacity>
-          </View>
-        </SlideModal>
-      )}
     </View>
   );
 };
@@ -751,106 +480,45 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "white",
   },
-  webFullscreenContainer: {
-    backgroundColor: "#000",
-    width: "100%",
-    height: "100%",
-  },
-  buttonContainer: {
-    flexDirection: "row",
-    gap: 12,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  yesButton: {
-    backgroundColor: "#f0f0f0",
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: "#4a69bd",
-  },
-  noButton: {
-    backgroundColor: "#4a69bd",
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
-  },
-  yesButtonText: {
-    color: "#4a69bd",
-    fontSize: 14,
-    fontWeight: "600",
-  },
-  noButtonText: {
-    color: "white",
-    fontSize: 14,
-    fontWeight: "600",
-  },
-  confirmStartOverText: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "black",
-    textAlign: "center",
-    margin: 12,
-  },
   videoContainer: {
     backgroundColor: "#000",
     position: "relative",
-    marginTop: 0,
     overflow: "hidden",
   },
-  webFullscreenVideoContainer: {
-    position: "absolute",
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    height: "100%" as any,
-    zIndex: 1,
-  },
-  webFullscreenButton: {
-    position: "absolute",
-    right: 14,
-    bottom: 14,
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+  replaySurface: {
+    ...StyleSheet.absoluteFillObject,
     alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(0, 0, 0, 0.58)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.24)",
-    zIndex: 80,
+    justifyContent: "flex-end",
+    padding: 14,
   },
-  webFullscreenVideoClickLayer: {
-    position: "absolute",
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    zIndex: 20,
-    backgroundColor: "transparent",
+  shortcutBubble: {
+    maxWidth: "100%",
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    alignItems: "center",
+    columnGap: 20,
+    rowGap: 4,
+    backgroundColor: "rgba(16, 20, 34, 0.9)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.25)",
+    borderRadius: 18,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+  },
+  shortcutText: {
+    color: "#f1f5ff",
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: "center",
+  },
+  shortcutKey: {
+    color: "#b5f5db",
+    fontWeight: "700",
   },
   shadowContainer: {
     flex: 1,
-  },
-  webFullscreenShadowContainer: {
-    position: "absolute",
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    zIndex: 40,
-  },
-  showVideoButton: {
-    alignSelf: "flex-start",
-    paddingVertical: 4,
-    paddingHorizontal: 6,
-  },
-  showVideoButtonText: {
-    color: "black",
-    fontSize: 14,
-    opacity: 0.5,
+    minHeight: 0,
   },
 });
 

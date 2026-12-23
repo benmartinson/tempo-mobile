@@ -10,6 +10,7 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { RootState } from "../../types";
+import { VIDEO_NAV_HEIGHT } from "../../constants";
 import { useDispatch, useSelector } from "react-redux";
 import {
   setCurrentMode,
@@ -24,9 +25,33 @@ import { saveLastSentenceWatched, persistCurrentMode } from "../../requests";
 import VideoInsights from "./VideoInsights";
 import ProfileModal from "../ProfileModal";
 import { isWebScreenWidth } from "../../helpers/helpers";
+import { useVideoPractice } from "./WordExamples";
+
+// Keep the bar in the tab order and use its full height as the hover target.
+const videoNavigationCss = `
+  @media (hover: hover) and (pointer: fine) {
+    @supports selector(:has(:focus-visible)) {
+      #video-navigation {
+        position: absolute;
+        inset: 0 0 auto;
+        margin-top: 0;
+        z-index: 20;
+        opacity: 0;
+      }
+      #video-navigation:hover,
+      #video-navigation:has(:focus-visible, [aria-expanded="true"]) {
+        opacity: 1;
+      }
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    #video-navigation { transition: opacity 140ms ease; }
+  }
+`;
 
 const NavTabBanner: React.FC = () => {
-  const { width } = useWindowDimensions();
+  const { width: windowWidth } = useWindowDimensions();
+  const width = useVideoPractice()?.width ?? windowWidth;
   const dispatch = useDispatch();
   const supabase = useSupabaseWithClerk();
   const { userId, isSignedIn } = useAuth();
@@ -43,7 +68,7 @@ const NavTabBanner: React.FC = () => {
     return null;
   }
 
-  const isWebScreen = isWebScreenWidth(width);
+  const isWebScreen = isWebScreenWidth(windowWidth);
   const isWeb = Platform.OS === "web";
 
   const navigateToMainApp = (
@@ -101,13 +126,30 @@ const NavTabBanner: React.FC = () => {
 
   return (
     <>
-      <View style={[styles.container, isWebScreen && styles.webContainer]}>
-        <TouchableOpacity style={styles.backButton} onPress={handleBackPress}>
+      {isWeb && <style>{videoNavigationCss}</style>}
+      <View
+        nativeID="video-navigation"
+        style={[styles.container, isWebScreen && styles.webContainer]}
+      >
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Back"
+          style={styles.backButton}
+          onPress={handleBackPress}
+        >
           <MaterialIcons name="arrow-back" size={22} color="#666" />
         </TouchableOpacity>
 
-        <View style={[styles.centerArea, isWebScreen && styles.webCenterArea]}>
+        <View
+          style={[
+            styles.centerArea,
+            isWebScreen && styles.webCenterArea,
+            isWebScreen && width < windowWidth && styles.splitCenterArea,
+          ]}
+        >
           <TouchableOpacity
+            accessibilityRole="button"
+            aria-expanded={insightsOpen}
             style={styles.tabSelector}
             onPress={() => setInsightsOpen(!insightsOpen)}
             activeOpacity={0.7}
@@ -123,7 +165,12 @@ const NavTabBanner: React.FC = () => {
           </TouchableOpacity>
         </View>
 
+        {isWebScreen && (
+          <View nativeID="video-nav-settings" style={styles.webSettings} />
+        )}
         <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={isSignedIn ? "Profile" : "Sign in"}
           style={styles.profileButton}
           onPress={() => {
             if (isSignedIn) {
@@ -175,7 +222,7 @@ const styles = StyleSheet.create({
   },
   webContainer: {
     marginTop: 0,
-    minHeight: 59,
+    minHeight: VIDEO_NAV_HEIGHT,
     paddingHorizontal: 32,
     paddingVertical: 10,
     borderBottomWidth: 1,
@@ -201,6 +248,16 @@ const styles = StyleSheet.create({
   },
   webCenterArea: {
     marginTop: 0,
+  },
+  splitCenterArea: {
+    minWidth: 0,
+    paddingRight: 126,
+  },
+  webSettings: {
+    position: "absolute",
+    right: 82,
+    top: 12,
+    zIndex: 1,
   },
   tabSelector: {
     flexDirection: "row",

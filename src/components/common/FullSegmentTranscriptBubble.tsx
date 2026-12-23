@@ -18,6 +18,7 @@ import {
   useCallback,
 } from "react";
 import WordModal from "./WordModal";
+import { useVideoPractice } from "./WordExamples";
 import SignInPromptModal from "./SignInPromptModal";
 import { useSelector, useDispatch } from "react-redux";
 import {
@@ -27,7 +28,7 @@ import {
 import { useSupabaseWithClerk } from "../../../utils/supabase";
 import { useAuth } from "@clerk/clerk-expo";
 import { vocabFormatWord, getDisplayWord } from "../../helpers/helpers";
-import { saveFocusVocabTranslation } from "../../requests";
+import { saveFocusVocabTranslation, transcriptWord } from "../../requests";
 import { useInterpolatedTime } from "../../hooks/useInterpolatedTime";
 import { CHAR_WIDTHS, DEFAULT_CHAR_WIDTH, TEST_CHAR } from "../../constants";
 
@@ -58,6 +59,7 @@ interface FullSegmentTranscriptBubbleProps {
   showWordTimestamps?: boolean;
   allBlurred?: boolean;
   completedWords?: number[];
+  practice?: boolean;
 }
 
 const LINE_HEIGHT = 28;
@@ -121,13 +123,14 @@ const FullSegmentTranscriptBubble: React.FC<
   showWordTimestamps = false,
   allBlurred = false,
   completedWords = [],
+  practice = false,
 }) => {
   const dispatch = useDispatch();
   const supabase = useSupabaseWithClerk();
   const { userId, isSignedIn } = useAuth();
   const currentVideo = useSelector((state: RootState) => state.currentVideo);
 
-  const [guessWord, setGuessWord] = useState<string | null>(null);
+  const [guessWord, setGuessWord] = useState<SegmentWord | null>(null);
   const [showSignInModal, setShowSignInModal] = useState(false);
   const [pressedIndices, setPressedIndices] = useState<Number[]>([]);
   const [relayRange, setRelayRange] = useState<{
@@ -136,54 +139,85 @@ const FullSegmentTranscriptBubble: React.FC<
   } | null>(null);
   const relayDidHighlightRef = useRef(false);
 
-  const handleSelectForReview = useCallback(
-    async (word: SegmentWord) => {
-      if (!currentVideo) {
-        setGuessWord(word.word);
-        return;
-      }
-      if (!isSignedIn) {
-        setShowSignInModal(true);
-        return;
-      }
-      const wordKey = vocabFormatWord(word.word);
-      dispatch(addUserSelectedVocab([wordKey]));
-      if (supabase && userId && currentVideo.videoViewId) {
-        const { data } = await supabase
-          .from("video_view_focus_vocab")
-          .select("word")
-          .eq("video_view_id", currentVideo.videoViewId)
-          .eq("word", wordKey)
-          .single();
-
-        if (!data) {
-          await supabase.from("video_view_focus_vocab").insert({
-            video_view_id: currentVideo.videoViewId,
-            word: wordKey,
-          });
-        }
-      }
-      if (reviewPresentation === "inline") {
-        onInlineReviewWord?.(word);
-      } else {
-        setGuessWord(word.word);
-      }
-    },
-    [
-      currentVideo,
-      supabase,
-      userId,
-      dispatch,
-      reviewPresentation,
-      onInlineReviewWord,
-      isSignedIn,
-    ],
-  );
-
+  const videoPractice = useVideoPractice();
+  const openExamples = practice ? videoPractice?.openExamples : undefined;
   const currentSentenceText = useMemo(
     () => words?.map((w) => w.word).join(" ") ?? "",
     [words],
   );
+
+  const saveTranslation = async (
+    wordKey: string,
+    translation: string,
+    ready?: Promise<void>,
+  ) => {
+    dispatch(updateFocusVocabTranslation(wordKey, translation));
+    if (supabase && currentVideo?.videoViewId) {
+      await ready;
+      await saveFocusVocabTranslation({
+        supabase,
+        videoViewId: currentVideo.videoViewId,
+        word: wordKey,
+        translation,
+      });
+    }
+  };
+
+  const handleSelectForReview = async (word: SegmentWord) => {
+    if (!currentVideo) {
+      setGuessWord(word);
+      return;
+    }
+    if (!isSignedIn) {
+      setShowSignInModal(true);
+      return;
+    }
+    const wordKey = vocabFormatWord(word.word);
+    if (openExamples && !transcriptWord(word.word)) return;
+    if (!currentVideo.focusVocab.some((entry) => entry.word === wordKey)) {
+      dispatch(addUserSelectedVocab([wordKey]));
+    }
+    const ensureVocab = async () => {
+      if (!supabase || !userId || !currentVideo.videoViewId) return;
+      const { data, error } = await supabase
+        .from("video_view_focus_vocab")
+        .select("word")
+        .eq("video_view_id", currentVideo.videoViewId)
+        .eq("word", wordKey)
+        .maybeSingle();
+      if (!error && !data) {
+        await supabase.from("video_view_focus_vocab").insert({
+          video_view_id: currentVideo.videoViewId,
+          word: wordKey,
+        });
+      }
+    };
+
+    // Start both lookups immediately. Only the translation write needs the vocab row.
+    const ready = ensureVocab().catch((err) => {
+      console.error("Could not save the selected word:", err);
+    });
+    if (openExamples) {
+      openExamples({
+        videoId: currentVideo.videoId,
+        sentenceIndex: currentVideo.currentSentence,
+        word: word.word,
+        sentenceText: currentSentenceText,
+        vocabCache,
+        onVocabCacheUpdate,
+        onTranslationFetched: (translation) => {
+          void saveTranslation(wordKey, translation, ready);
+        },
+      });
+      return;
+    }
+    await ready;
+    if (reviewPresentation === "inline") {
+      onInlineReviewWord?.(word);
+    } else {
+      setGuessWord(word);
+    }
+  };
 
   const scrollViewRef = useRef<ScrollView>(null);
   const [wordPositions, setWordPositions] = useState<{ [key: number]: number }>(
@@ -211,6 +245,8 @@ const FullSegmentTranscriptBubble: React.FC<
   // Reset only when the displayed segment changes.
   useEffect(() => {
     setIsActive(false);
+    setGuessWord(null);
+    setPressedIndices([]);
     setWordPositions({});
     setRelayRange(null);
     relayDidHighlightRef.current = false;
@@ -354,6 +390,7 @@ const FullSegmentTranscriptBubble: React.FC<
       <View
         style={[
           styles.bubble,
+          practice && styles.practiceBubble,
           attachedTop && styles.attachedTopBubble,
           squareEdges && styles.squareEdgesBubble,
         ]}
@@ -367,6 +404,7 @@ const FullSegmentTranscriptBubble: React.FC<
     <View
       style={[
         styles.bubble,
+        practice && styles.practiceBubble,
         footerContent && styles.bubbleWithFooter,
         attachedTop && styles.attachedTopBubble,
         squareEdges && styles.squareEdgesBubble,
@@ -377,6 +415,7 @@ const FullSegmentTranscriptBubble: React.FC<
         style={showFullText ? styles.fullTextScrollView : styles.scrollView}
         contentContainerStyle={[
           styles.wordsRow,
+          practice && styles.practiceRow,
           !showFullText && styles.wordsRowPadding,
         ]}
         showsVerticalScrollIndicator={false}
@@ -426,27 +465,39 @@ const FullSegmentTranscriptBubble: React.FC<
                     relayDidHighlightRef.current = false;
                     return;
                   }
-                  if (isBlurred && onWordPress) {
-                    handleWordPress(index);
-                  } else if (!isBlurred && relayHighlightedWords) {
+                  if (isBlurred) {
+                    if (allBlurred) {
+                      handleWordPress(index);
+                    } else {
+                      onWordPress?.(index);
+                    }
+                    return;
+                  }
+                  if (relayHighlightedWords) {
                     relayWordRange(index, index);
-                  } else if (!isBlurred && !disableGuessModal) {
-                    handleSelectForReview(word);
+                  } else if (!disableGuessModal) {
+                    void handleSelectForReview(word);
                   }
                 }}
                 onLongPress={onWordPress ? () => onWordPress(index) : undefined}
                 delayLongPress={300}
-                style={isBlurred ? styles.maskedWordWrapper : undefined}
+                style={({ pressed }) => [
+                  isBlurred && styles.maskedWordWrapper,
+                  practice && isActive && styles.playingWord,
+                  practice && pressed && styles.pressedWord,
+                ]}
               >
                 <Text
                   style={[
                     styles.word,
                     wordStyle,
+                    practice && styles.practiceWord,
+                    practice && isActive && styles.playingWordText,
                     isRelayHighlighted && styles.relayHighlightedWord,
                   ]}
                 >
-                  {word.word.startsWith(" ") ? "" : " "}
-                  {displayWord}
+                  {practice || word.word.startsWith(" ") ? "" : " "}
+                  {practice ? displayWord.trim() : displayWord}
                 </Text>
                 {showWordTimestamps && (
                   <Text selectable={false} style={styles.wordTimestamp}>
@@ -457,7 +508,9 @@ const FullSegmentTranscriptBubble: React.FC<
                   <View
                     style={[
                       styles.maskedWordOverlay,
+                      practice && styles.practiceMask,
                       isActive && { backgroundColor: "#b9e6bf" },
+                      practice && isActive && styles.playingMask,
                       revealCounts?.[index] != null && {
                         left:
                           1 +
@@ -473,41 +526,30 @@ const FullSegmentTranscriptBubble: React.FC<
         })}
       </ScrollView>
       {footerContent && <View style={styles.footer}>{footerContent}</View>}
-      {reviewPresentation === "modal" && (
+      {reviewPresentation === "modal" && !openExamples && (
         <WordModal
           visible={!!guessWord}
           onClose={() => setGuessWord(null)}
-          word={guessWord ?? ""}
+          word={guessWord?.word ?? ""}
           sentenceText={currentSentenceText}
           onPlaySnippet={
             playWordSnippet && guessWord
-              ? () => playWordSnippet(words.find((w) => w.word === guessWord)!)
+              ? () => playWordSnippet(guessWord)
               : undefined
           }
           onPlaySnippetSlow={
             playWordSnippet && guessWord
-              ? () =>
-                  playWordSnippet(
-                    words.find((w) => w.word === guessWord)!,
-                    true,
-                  )
+              ? () => playWordSnippet(guessWord, true)
               : undefined
           }
           vocabCache={vocabCache}
           onVocabCacheUpdate={onVocabCacheUpdate}
           onTranslationFetched={(translation) => {
-            if (guessWord) {
-              const wordKey = vocabFormatWord(guessWord);
-              dispatch(updateFocusVocabTranslation(wordKey, translation));
-              if (supabase && currentVideo?.videoViewId) {
-                saveFocusVocabTranslation({
-                  supabase,
-                  videoViewId: currentVideo.videoViewId,
-                  word: wordKey,
-                  translation,
-                });
-              }
-            }
+            if (guessWord)
+              void saveTranslation(
+                vocabFormatWord(guessWord.word),
+                translation,
+              );
           }}
         />
       )}
@@ -527,6 +569,45 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderBottomLeftRadius: 4,
     padding: 16,
+  },
+  practiceBubble: {
+    marginHorizontal: 0,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 13,
+    borderBottomLeftRadius: 13,
+    backgroundColor: "#f1f3fc",
+  },
+  practiceRow: {
+    columnGap: 6,
+    rowGap: 2,
+  },
+  practiceWord: {
+    marginHorizontal: 0,
+    color: "#2b3050",
+    fontSize: 18,
+    fontWeight: "600",
+  },
+  practiceMask: {
+    top: 3,
+    bottom: 3,
+    left: 0,
+    right: 0,
+    backgroundColor: "#c6cde7",
+    borderRadius: 6,
+  },
+  playingWord: {
+    backgroundColor: "#d5f5ea",
+    borderRadius: 6,
+  },
+  playingWordText: {
+    color: "#126853",
+  },
+  playingMask: {
+    backgroundColor: "#90dac3",
+  },
+  pressedWord: {
+    opacity: 0.65,
   },
   attachedTopBubble: {
     borderTopLeftRadius: 0,

@@ -8,13 +8,7 @@ export interface ShadowTabLayoutProps {
   statusContent: ReactNode;
   streamBanner: ReactNode;
   contentTabs: ReactNode;
-  recordingControls: ReactNode;
   sentenceNav: ReactNode;
-  memorizeContent: ReactNode;
-  playerControls: ReactNode;
   settingsButtons: ReactNode;
   overlays: ReactNode;
-  isRecordingMode: boolean;
-  showPracticeContent: boolean;
-  isPlayerFullscreen?: boolean;
 }

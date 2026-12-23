@@ -1,46 +1,41 @@
-import React from "react";
+import React, { useLayoutEffect, useState } from "react";
 import { View } from "react-native";
 import { createPortal } from "react-dom";
+import { PracticeSurface } from "./PracticeSurface";
 import { ShadowTabLayoutProps } from "./ShadowTabLayoutTypes";
 
 const ShadowTabWeb: React.FC<ShadowTabLayoutProps> = ({
   styles,
   errorBanner,
+  countdownTimer,
+  statusContent,
+  sentenceNav,
   streamBanner,
   contentTabs,
   settingsButtons,
   overlays,
-  isPlayerFullscreen = false,
 }) => {
-  const settingsButtonsPortal =
-    !isPlayerFullscreen && typeof document !== "undefined"
-      ? createPortal(
-          <View style={styles.webSettingsButtonsOverlay}>
-            {settingsButtons}
-          </View>,
-          document.body,
-        )
-      : null;
+  const [settingsHost, setSettingsHost] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    setSettingsHost(document.getElementById("video-nav-settings"));
+  }, []);
 
   return (
     <>
-      <View
-        style={[
-          styles.container,
-          isPlayerFullscreen && styles.webFullscreenShadowRoot,
-        ]}
-      >
-        <View style={{ justifyContent: "center" }}>{errorBanner}</View>
-        <View style={styles.transcriptContainer}>
-          {streamBanner}
-          <View style={styles.webPracticeLayout}>
-            <View style={styles.webPracticeSide} />
-            <View style={styles.webMemorizeColumn}>{contentTabs}</View>
-            <View style={styles.webControlsColumn} />
+      <PracticeSurface>
+        {errorBanner}
+        {streamBanner}
+        {countdownTimer}
+        {statusContent ? (
+          <View style={styles.webResults}>
+            {sentenceNav}
+            {statusContent}
           </View>
-        </View>
-      </View>
-      {settingsButtonsPortal}
+        ) : (
+          contentTabs
+        )}
+      </PracticeSurface>
+      {settingsHost && createPortal(settingsButtons, settingsHost)}
       {overlays}
     </>
   );
