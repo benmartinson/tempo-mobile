@@ -9,10 +9,9 @@ import { Video } from "../../types";
 import { formatTimestamp } from "../../helpers/helpers";
 import VideoCard from "./VideoCard";
 
-const MAX_VISIBLE = 5;
-
 const HorizontalVideoScroll: React.FC<{
   videos: Video[];
+  maxVisible?: number;
   handleWatchPress: (videoId: string, recordId: string, clip?: number) => void;
   loadingVideo: boolean;
   showClips?: boolean;
@@ -21,6 +20,7 @@ const HorizontalVideoScroll: React.FC<{
   compact?: boolean;
 }> = ({
   videos,
+  maxVisible = 5,
   handleWatchPress,
   loadingVideo,
   showClips = false,
@@ -28,8 +28,8 @@ const HorizontalVideoScroll: React.FC<{
   isChannel = true,
   compact = false,
 }) => {
-  const displayedVideos = videos.slice(0, MAX_VISIBLE);
-  const hasMore = videos.length > MAX_VISIBLE;
+  const displayedVideos = videos.slice(0, maxVisible);
+  const hasMore = videos.length > maxVisible;
 
   return (
     <ScrollView

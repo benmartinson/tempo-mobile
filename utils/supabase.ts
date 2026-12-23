@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useAuth } from "@clerk/clerk-expo";
 import { clearClerkAuth, withClerkAuth } from "../lib/clerkAuth";
-import { supabase } from "../lib/supabase";
+import { getSupabaseToken, supabase } from "../lib/supabase";
 
 /**
  * Returns the shared Supabase client, wired to Clerk auth.
@@ -23,7 +23,7 @@ export function useSupabaseWithClerk() {
 
     let cancelled = false;
     const refreshRealtimeAuth = async () => {
-      const token = await getToken({ template: "supabase" });
+      const token = await getSupabaseToken(getToken);
       if (!cancelled) supabase.realtime.setAuth(token ?? "");
     };
 

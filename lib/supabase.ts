@@ -17,10 +17,16 @@ type GlobalCache = typeof globalThis & {
 
 const g = globalThis as GlobalCache;
 
+// Development Clerk is registered directly with Supabase. The production
+// instance still uses its custom JWT template.
+export function getSupabaseToken(getToken: ClerkGetToken) {
+  return __DEV__ ? getToken() : getToken({ template: "supabase" });
+}
+
 function createFetchWithClerkToken(): typeof fetch {
   return async (input, init) => {
     const getToken = g.__tempoClerkSupabaseGetToken;
-    const token = getToken ? await getToken({ template: "supabase" }) : null;
+    const token = getToken ? await getSupabaseToken(getToken) : null;
 
     const baseHeaders =
       init?.headers ??

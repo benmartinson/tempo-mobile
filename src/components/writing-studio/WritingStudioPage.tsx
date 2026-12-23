@@ -38,9 +38,11 @@ import { useClipMatcher } from "./useClipMatcher";
 import { useCompositionController } from "./useCompositionController";
 import Memorizer from "./Memorizer";
 import VideoTranscriptImport from "./VideoTranscriptImport";
+import type { OpenVideo } from "../video-list/VideoList";
 
 interface WritingStudioPageProps {
   initialVideoRecordId?: string | null;
+  onNavigateVideo: OpenVideo;
 }
 
 const findSegmentRangeForClip = (
@@ -75,6 +77,7 @@ const findSegmentRangeForClip = (
 
 const WritingStudioPage: React.FC<WritingStudioPageProps> = ({
   initialVideoRecordId = null,
+  onNavigateVideo,
 }) => {
   const { width } = useWindowDimensions();
   const isWide = isWebScreenWidth(width);
@@ -745,6 +748,7 @@ const WritingStudioPage: React.FC<WritingStudioPageProps> = ({
             allChannels={allChannels}
             publicSupabase={publicSupabase}
             targetLanguageVideos={targetLanguageVideos}
+            onNavigateVideo={initialVideoRecordId ? undefined : onNavigateVideo}
             onBack={() => {}}
             onFindGoodMatch={() => {}}
             onChooseVideoTranscript={(result, segments) => {

@@ -191,6 +191,7 @@ export interface Channel {
   difficulty: string;
   language: LanguageCode;
   sort_index?: number;
+  hide_channel?: boolean | null;
 }
 
 export interface Topic {

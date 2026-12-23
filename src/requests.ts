@@ -1,5 +1,6 @@
 import { generateTTS } from "./helpers/streaming_helpers";
 import { backendFetch } from "./helpers/backendFetch";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   CachedResponse,
   ContextSegment,
@@ -775,7 +776,8 @@ export const fetchAllVideos = async ({
   const { data: channelData, error: channelError } = await supabase
     .from("channel")
     .select("*")
-    .eq("language", targetLanguage);
+    .eq("language", targetLanguage)
+    .not("hide_channel", "is", true);
   if (channelError) console.error(channelError);
 
   const channelIds = (channelData ?? []).map(
@@ -819,7 +821,8 @@ export const fetchLanguageContentCounts = async ({
 }): Promise<Partial<LanguageContentCounts>> => {
   const { data: channelData, error: channelError } = await supabase
     .from("channel")
-    .select("id, channel_id, language");
+    .select("id, channel_id, language")
+    .not("hide_channel", "is", true);
   if (channelError) {
     console.error(channelError);
     throw new Error("Failed to fetch language channel counts");
@@ -1509,14 +1512,18 @@ export const incrementFocusVocabReviewCount = async ({
 
 // ── Credits ──────────────────────────────────────────────────────────
 
+const INITIAL_CREDITS_GRANTED_KEY = "initial_credits_granted";
+
 export const fetchUserCredits = async ({
   supabase,
   userId,
+  initializeIfMissing = false,
 }: {
   supabase: any;
   userId: string | null | undefined;
+  initializeIfMissing?: boolean;
 }): Promise<number | null> => {
-  if (!userId) return null;
+  if (!supabase || !userId) return null;
 
   const { data, error } = await supabase
     .from("user_credits")
@@ -1529,38 +1536,34 @@ export const fetchUserCredits = async ({
     return null;
   }
 
-  if (!data) return null;
+  if (data) return data.credits;
+  if (!initializeIfMissing) return null;
 
-  return data.credits;
-};
+  // Keep the existing first-account bonus per device.
+  const alreadyGranted = await AsyncStorage.getItem(
+    INITIAL_CREDITS_GRANTED_KEY,
+  ).catch(() => "true");
 
-export const initializeUserCredits = async ({
-  supabase,
-  userId,
-  defaultCredits = 100,
-}: {
-  supabase: any;
-  userId: string;
-  defaultCredits?: number;
-}): Promise<number> => {
-  const { data: existing } = await supabase
+  // Another tab may have created the balance since our read. Never overwrite it.
+  const { data: created, error: insertError } = await supabase
     .from("user_credits")
+    .upsert(
+      { user_id: userId, credits: alreadyGranted ? 10 : 30 },
+      { onConflict: "user_id", ignoreDuplicates: true },
+    )
     .select("credits")
-    .eq("user_id", userId)
     .maybeSingle();
 
-  if (existing) return existing.credits;
-
-  const { data, error } = await supabase
-    .from("user_credits")
-    .insert({ user_id: userId, credits: defaultCredits })
-    .select("credits")
-    .single();
-
-  if (error) {
-    console.error("Error initializing user credits:", error);
-    return 0;
+  if (insertError) {
+    console.error("Error initializing user credits:", insertError);
+    return null;
   }
 
-  return data?.credits ?? defaultCredits;
+  if (!created) return fetchUserCredits({ supabase, userId });
+  if (!alreadyGranted) {
+    await AsyncStorage.setItem(INITIAL_CREDITS_GRANTED_KEY, "true").catch(
+      (err) => console.warn("Could not save the initial credit flag:", err),
+    );
+  }
+  return created.credits;
 };

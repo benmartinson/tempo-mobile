@@ -5,23 +5,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@clerk/clerk-expo";
 import { useNavigation } from "@react-navigation/native";
 import { useDispatch } from "react-redux";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   setSignInScreenOpen,
   setCurrentVideo,
 } from "../store/actions/dataActions";
-import { useSupabaseWithClerk } from "../../utils/supabase";
-import { initializeUserCredits } from "../requests";
 import SlideModal from "./common/SlideModal";
-
-const INITIAL_CREDITS_GRANTED_KEY = "initial_credits_granted";
 
 function SignInScreen() {
   const { isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
-  const supabase = useSupabaseWithClerk();
   const navigation = useNavigation<any>();
   const dispatch = useDispatch();
-  const [pendingNewUserId, setPendingNewUserId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const postSignInProcessedRef = useRef(false);
 
@@ -44,34 +37,12 @@ function SignInScreen() {
 
   useEffect(() => {
     if (!isSignedIn) return;
-    if (!supabase) return;
     if (postSignInProcessedRef.current) return;
     postSignInProcessedRef.current = true;
 
-    (async () => {
-      try {
-        if (pendingNewUserId) {
-          const alreadyGranted = await AsyncStorage.getItem(
-            INITIAL_CREDITS_GRANTED_KEY,
-          );
-          const defaultCredits = alreadyGranted ? 10 : 30;
-          await initializeUserCredits({
-            supabase,
-            userId: pendingNewUserId,
-            defaultCredits,
-          });
-          if (!alreadyGranted) {
-            await AsyncStorage.setItem(INITIAL_CREDITS_GRANTED_KEY, "true");
-          }
-        }
-        dispatch(setCurrentVideo(null));
-      } catch (err) {
-        console.error("Post-signin credit init failed:", err);
-      } finally {
-        navigation.goBack();
-      }
-    })();
-  }, [isSignedIn, supabase, pendingNewUserId, navigation]);
+    dispatch(setCurrentVideo(null));
+    navigation.goBack();
+  }, [isSignedIn, dispatch, navigation]);
 
   const handleClose = useCallback(() => {
     navigation.goBack();
@@ -91,16 +62,8 @@ function SignInScreen() {
           </View>
         )}
         <View style={styles.buttons}>
-          <OAuthButton
-            strategy="oauth_apple"
-            onAuthenticated={setPendingNewUserId}
-            onError={handleAuthError}
-          />
-          <OAuthButton
-            strategy="oauth_google"
-            onAuthenticated={setPendingNewUserId}
-            onError={handleAuthError}
-          />
+          <OAuthButton strategy="oauth_apple" onError={handleAuthError} />
+          <OAuthButton strategy="oauth_google" onError={handleAuthError} />
         </View>
       </View>
       {isSignedIn && (

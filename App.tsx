@@ -48,7 +48,7 @@ import { ClerkProvider, useAuth } from "@clerk/clerk-expo";
 import { tokenCache as clerkTokenCache } from "@clerk/clerk-expo/token-cache";
 import { ActivityIndicator, Platform, View } from "react-native";
 import TopNavBar from "./src/components/TopNavBar";
-import VideoList from "./src/components/video-list/VideoList";
+import VideoList, { type OpenVideo } from "./src/components/video-list/VideoList";
 import NavTabBanner from "./src/components/common/NavTabBanner";
 import SelectedVideoPage from "./src/components/common/SelectedVideoPage";
 import CreditStore from "./src/components/CreditStore";
@@ -275,25 +275,18 @@ const MainApp: React.FC = () => {
   // User-specific data — only when signed in
   useEffect(() => {
     if (!clerkSupabase || !userId) {
+      dispatch(setUserCredits(0));
       setIsRestoringState(false);
       return;
     }
 
+    let cancelled = false;
     setIsRestoringState(true);
 
     // Pre-load and cache TTS responses in the background
     loadAndCacheTTSResponses({ supabase: clerkSupabase, dispatch }).catch(
       (err) => console.error("Failed to load cached TTS responses:", err),
     );
-
-    const refreshCredits = async () => {
-      const credits = await fetchUserCredits({
-        supabase: clerkSupabase,
-        userId,
-      });
-      dispatch(setUserCredits(credits ?? 0));
-      return credits;
-    };
 
     // Fetch user's known vocabulary
     fetchUserKnownVocab({ supabase: clerkSupabase }).then((vocabIds) => {
@@ -312,19 +305,15 @@ const MainApp: React.FC = () => {
     const restoreState = async () => {
       const {
         videoContext,
-        currentMode,
         currentCompositionId,
         hasSeenWelcomeModals,
         currentShadowTab,
         memorizeDifficulty,
         settings,
-      } = await restoreUserUIState({
-        supabase: clerkSupabase,
-        userId,
-      });
+      } = await restoreUserUIState({ supabase: clerkSupabase, userId });
+      if (cancelled) return;
 
       dispatch(setUserSettings(settings));
-      dispatch(setCurrentMode(currentMode));
       dispatch(setCurrentCompositionId(currentCompositionId));
       dispatch(setHasSeenWelcomeModals(hasSeenWelcomeModals));
 
@@ -342,12 +331,21 @@ const MainApp: React.FC = () => {
         dispatch(setCurrentVideo(videoContext));
       }
 
-      await refreshCredits();
+      const credits = await fetchUserCredits({
+        supabase: clerkSupabase,
+        userId,
+        initializeIfMissing: true,
+      });
+      if (cancelled) return;
+      dispatch(setUserCredits(credits ?? 0));
 
       setIsRestoringState(false);
     };
 
     restoreState();
+    return () => {
+      cancelled = true;
+    };
   }, [clerkSupabase, dispatch, userId]);
 
   useEffect(() => {
@@ -406,6 +404,43 @@ const MainApp: React.FC = () => {
     return () => clearTimeout(timer);
   }, [creditStoreVisible, checkoutSuccessCredits]);
 
+  const loadShadowVideo = React.useCallback(
+    async (
+      videoId: string,
+      recordId: string,
+      clip?: number,
+      isCancelled?: () => boolean,
+    ) => {
+      setIsLoadingRouteVideo(true);
+      try {
+        const { videoContext, videoView } = await fetchVideoContext({
+          supabase: publicSupabase,
+          videoId,
+          recordId,
+          clip,
+          userId,
+        });
+        if (isCancelled?.()) return;
+        if (userId && videoView) dispatch(addUserVideoView(videoView));
+        dispatch(setCurrentVideo(videoContext));
+        dispatch(setCurrentMode("shadow"));
+        dispatch(setSelectedChannelId(null));
+        await persistVideoSelection({
+          supabase: clerkSupabase,
+          userId,
+          recordId,
+          currentSentence: videoContext.currentSentence,
+          currentMode: "shadow",
+        });
+      } catch (error) {
+        if (!isCancelled?.()) console.error("Error loading video:", error);
+      } finally {
+        if (!isCancelled?.()) setIsLoadingRouteVideo(false);
+      }
+    },
+    [clerkSupabase, dispatch, publicSupabase, userId],
+  );
+
   useEffect(() => {
     if (Platform.OS !== "web" || isRestoringState) return;
 
@@ -447,11 +482,11 @@ const MainApp: React.FC = () => {
       );
       if (!routeVideo) return;
 
-      if (selectedChannelId) dispatch(setSelectedChannelId(null));
       if (
         currentVideo?.videoId === routeVideoId &&
         currentVideo?.recordId === routeVideo.id
       ) {
+        if (selectedChannelId) dispatch(setSelectedChannelId(null));
         dispatch(setCurrentMode("shadow"));
         persistCurrentMode({
           supabase: clerkSupabase,
@@ -466,35 +501,12 @@ const MainApp: React.FC = () => {
       }
 
       let cancelled = false;
-      setIsLoadingRouteVideo(true);
-      fetchVideoContext({
-        supabase: rawSupabase,
-        videoId: routeVideo.video_id,
-        recordId: routeVideo.id,
-        clip: routeClip ?? undefined,
-        userId,
-      })
-        .then(async ({ videoContext, videoView }) => {
-          if (cancelled) return;
-          if (userId && videoView) {
-            dispatch(addUserVideoView(videoView));
-          }
-          dispatch(setCurrentVideo(videoContext));
-          dispatch(setCurrentMode("shadow"));
-          await persistVideoSelection({
-            supabase: clerkSupabase,
-            userId,
-            recordId: routeVideo.id,
-            currentSentence: videoContext.currentSentence,
-            currentMode: "shadow",
-          });
-        })
-        .catch((error) => {
-          if (!cancelled) console.error("Error loading route video:", error);
-        })
-        .finally(() => {
-          if (!cancelled) setIsLoadingRouteVideo(false);
-        });
+      void loadShadowVideo(
+        routeVideo.video_id,
+        routeVideo.id,
+        routeClip ?? undefined,
+        () => cancelled,
+      );
 
       return () => {
         cancelled = true;
@@ -513,9 +525,11 @@ const MainApp: React.FC = () => {
     allChannels.length,
     allVideos,
     clerkSupabase,
-    currentVideo,
+    currentVideo?.videoId,
+    currentVideo?.recordId,
     dispatch,
     isRestoringState,
+    loadShadowVideo,
     routeChannelId,
     routeClip,
     routeCompose,
@@ -542,20 +556,17 @@ const MainApp: React.FC = () => {
     });
   };
 
-  const navigateVideo = (videoId: string, clip?: number) => {
-    navigation.navigate({
-      name: "MainApp",
-      params: typeof clip === "number" ? { videoId, clip } : { videoId },
-      merge: false,
-    });
-  };
+  const navigateVideo: OpenVideo = (videoId, recordId, clip) => {
+    if (Platform.OS === "web") {
+      navigation.navigate({
+        name: "MainApp",
+        params: typeof clip === "number" ? { videoId, clip } : { videoId },
+        merge: false,
+      });
+      return;
+    }
 
-  const navigateCompositionVideo = (videoRecordId: string) => {
-    navigation.navigate({
-      name: "MainApp",
-      params: { compose: true, composeVideoId: videoRecordId },
-      merge: false,
-    });
+    if (!isLoadingRouteVideo) void loadShadowVideo(videoId, recordId, clip);
   };
 
   const currentMode = useSelector((state: RootState) => state.currentMode);
@@ -596,7 +607,10 @@ const MainApp: React.FC = () => {
           <ActivityIndicator size="large" color="#5a5680" />
         </View>
       ) : shouldShowCreatorRequestsPage ? null : shouldShowCreatorSignUpPage ? null : shouldShowComposePage ? (
-        <WritingStudioPage initialVideoRecordId={routeComposeVideoId} />
+        <WritingStudioPage
+          initialVideoRecordId={routeComposeVideoId}
+          onNavigateVideo={navigateVideo}
+        />
       ) : shouldShowVideoPage ? ( // <CreatorRequestsPage onBack={navigateHome} /> // <CreatorSignUpPage onBack={navigateHome} />
         <>
           <NavTabBanner />
@@ -608,7 +622,6 @@ const MainApp: React.FC = () => {
           onNavigateHome={navigateHome}
           onNavigateChannel={navigateChannel}
           onNavigateVideo={navigateVideo}
-          onNavigateComposition={navigateCompositionVideo}
         />
       )}
       <CreditStore

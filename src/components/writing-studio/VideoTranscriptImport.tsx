@@ -11,7 +11,7 @@ import {
 } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { Channel, Segment, Video } from "../../types";
-import VideoList from "../video-list/VideoList";
+import VideoList, { type OpenVideo } from "../video-list/VideoList";
 import { escapeIlikePattern, formatTranscriptSearchText } from "./helpers";
 
 export interface VideoTranscriptSearchResult {
@@ -22,6 +22,7 @@ export interface VideoTranscriptSearchResult {
   channelTitle: string;
   thumbnailUrl?: string | null;
   matchedSegmentId?: number | null;
+  matchedStart?: number;
 }
 
 interface VideoTranscriptImportProps {
@@ -30,6 +31,7 @@ interface VideoTranscriptImportProps {
   targetLanguageVideos: Video[];
   onBack: () => void;
   onFindGoodMatch: () => void;
+  onNavigateVideo?: OpenVideo;
   onChooseVideoTranscript: (
     result: VideoTranscriptSearchResult,
     segments: Segment[],
@@ -42,6 +44,7 @@ const VideoTranscriptImport: React.FC<VideoTranscriptImportProps> = ({
   targetLanguageVideos,
   onBack,
   onFindGoodMatch,
+  onNavigateVideo,
   onChooseVideoTranscript,
 }) => {
   const [topicQuery, setTopicQuery] = useState("");
@@ -88,7 +91,8 @@ const VideoTranscriptImport: React.FC<VideoTranscriptImportProps> = ({
         const channelMatches = !channel || channelTitle.includes(channel);
         return topicMatches && channelMatches;
       });
-      const matchedSegmentByVideoId = new Map<string, number>();
+      type Match = Pick<Segment, "segment_id" | "video_id" | "start">;
+      const matchedSegmentByVideoId = new Map<string, Match>();
 
       if (transcript) {
         const candidateVideoIds = candidateVideos
@@ -102,7 +106,7 @@ const VideoTranscriptImport: React.FC<VideoTranscriptImportProps> = ({
 
         const { data, error } = await publicSupabase
           .from("transcript_segment")
-          .select("segment_id,video_id")
+          .select("segment_id,video_id,start")
           .in("video_id", candidateVideoIds)
           .ilike("text", `%${escapeIlikePattern(transcript)}%`)
           .limit(120);
@@ -112,12 +116,9 @@ const VideoTranscriptImport: React.FC<VideoTranscriptImportProps> = ({
           throw new Error("Failed to search video transcripts");
         }
 
-        for (const segment of (data ?? []) as Pick<
-          Segment,
-          "segment_id" | "video_id"
-        >[]) {
+        for (const segment of (data ?? []) as Match[]) {
           if (!matchedSegmentByVideoId.has(segment.video_id)) {
-            matchedSegmentByVideoId.set(segment.video_id, segment.segment_id);
+            matchedSegmentByVideoId.set(segment.video_id, segment);
           }
         }
 
@@ -130,6 +131,7 @@ const VideoTranscriptImport: React.FC<VideoTranscriptImportProps> = ({
         setVideoResults(
           candidateVideos.slice(0, 30).map((video) => {
             const channelRecord = channelById.get(video.channel_id);
+            const match = matchedSegmentByVideoId.get(video.id);
             return {
               videoId: video.video_id,
               videoRecordId: video.id,
@@ -137,7 +139,8 @@ const VideoTranscriptImport: React.FC<VideoTranscriptImportProps> = ({
               title: video.title,
               channelTitle: channelRecord?.title ?? "Tempo channel",
               thumbnailUrl: video.thumbnail_url,
-              matchedSegmentId: matchedSegmentByVideoId.get(video.id) ?? null,
+              matchedSegmentId: match?.segment_id ?? null,
+              matchedStart: match?.start,
             };
           }),
         );
@@ -203,7 +206,7 @@ const VideoTranscriptImport: React.FC<VideoTranscriptImportProps> = ({
     }
   };
 
-  const loadLibraryVideoTranscript = (videoRecordId: string) => {
+  const loadLibraryVideoTranscript: OpenVideo = (_, videoRecordId) => {
     const video = targetLanguageVideos.find(
       (targetVideo) => String(targetVideo.id) === String(videoRecordId),
     );
@@ -323,7 +326,15 @@ const VideoTranscriptImport: React.FC<VideoTranscriptImportProps> = ({
               <Pressable
                 key={result.videoRecordId}
                 style={styles.videoCard}
-                onPress={() => loadVideoTranscript(result)}
+                onPress={() =>
+                  onNavigateVideo
+                    ? onNavigateVideo(
+                        result.videoId,
+                        result.videoRecordId,
+                        result.matchedStart,
+                      )
+                    : loadVideoTranscript(result)
+                }
                 disabled={Boolean(loadingTranscriptVideoId)}
               >
                 <Image
@@ -353,11 +364,11 @@ const VideoTranscriptImport: React.FC<VideoTranscriptImportProps> = ({
         <View style={styles.libraryContainer}>
           <VideoList
             compact
-            selectionMode="composition"
             routeChannelId={libraryChannelId}
             onNavigateHome={() => setLibraryChannelId(null)}
             onNavigateChannel={setLibraryChannelId}
-            onNavigateComposition={loadLibraryVideoTranscript}
+            onNavigateVideo={onNavigateVideo ?? loadLibraryVideoTranscript}
+            loadingVideo={Boolean(loadingTranscriptVideoId)}
           />
         </View>
       )}

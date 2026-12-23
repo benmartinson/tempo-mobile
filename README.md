@@ -9,7 +9,7 @@ A React Native (Expo) mobile app for learning Spanish through shadowing YouTube 
 - **Framework:** React Native with Expo (iOS, Android)
 - **State Management:** Redux
 - **Auth:** Clerk (JWT-based, RS256)
-- **Database Client:** Supabase JS client, authenticated via Clerk tokens (`supabase` template)
+- **Database Client:** Supabase JS client authenticated with Clerk tokens
 - **Navigation:** React Navigation
 
 ### YouTube Embed Relay (`../yt-relay` — Vercel)
@@ -43,7 +43,7 @@ A **FastAPI** server hosted on **AWS App Runner** at `https://aqgubuisev.us-west
 
 ### Supabase (Database)
 
-PostgreSQL database accessed directly from the mobile app (via Supabase client + Clerk JWT with `supabase` template) and from the backend (via service role key).
+The app accesses PostgreSQL through the Supabase client with a Clerk JWT. The backend uses the Supabase service role key.
 
 **Key tables:**
 
@@ -56,10 +56,10 @@ PostgreSQL database accessed directly from the mobile app (via Supabase client +
 
 ### Clerk (Authentication)
 
-Manages user sign-up/sign-in. Issues JWTs with two templates:
-
-- **`supabase`** — used by the mobile app's Supabase client (RLS policies)
-- **`backend`** — used for API calls to the FastAPI server
+Clerk manages sign-up and sign-in. For Supabase, Expo development builds
+(`__DEV__`) use the Clerk session token through the native Clerk integration.
+Release builds use the existing `supabase` JWT template. Both use the
+`backend` template for FastAPI requests.
 
 ## Development
 

@@ -39,14 +39,12 @@ const providerConfig: Record<string, { icon: React.ReactNode; label: string }> =
 
 interface Props {
   strategy: OAuthStrategy;
-  onAuthenticated?: (newUserId: string | null) => void;
   onError?: () => void;
   children?: React.ReactNode;
 }
 
 export default function OAuthButton({
   strategy,
-  onAuthenticated,
   onError,
   children,
 }: Props) {
@@ -70,7 +68,7 @@ export default function OAuthButton({
               preferEphemeralSession: false,
             }
           : undefined;
-      const { createdSessionId, setActive, signUp } = await startSSOFlow({
+      const { createdSessionId, setActive } = await startSSOFlow({
         strategy,
         redirectUrl,
         // Clerk forwards these options to Expo WebBrowser, but the current
@@ -80,7 +78,6 @@ export default function OAuthButton({
 
       if (createdSessionId && setActive) {
         await setActive({ session: createdSessionId });
-        onAuthenticated?.(signUp?.createdUserId ?? null);
       }
     } catch (err: any) {
       console.error("Error during SSO flow:", err);
@@ -112,7 +109,7 @@ export default function OAuthButton({
         onError?.();
       }
     }
-  }, [startSSOFlow, strategy, onAuthenticated, onError]);
+  }, [startSSOFlow, strategy, onError]);
 
   return (
     <TouchableOpacity

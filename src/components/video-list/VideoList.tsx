@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo } from "react";
 import {
   StyleSheet,
   View,
@@ -10,47 +10,42 @@ import {
 } from "react-native";
 import { RootState, Video } from "../../types";
 import {
-  addUserVideoView,
-  setCurrentMode,
-  setCurrentVideo,
   setSelectedChannelId,
+  setUserVideoViews,
 } from "../../store/actions/dataActions";
 import { useDispatch, useSelector } from "react-redux";
 import { useSupabaseWithClerk } from "../../../utils/supabase";
-import { supabase as rawSupabase } from "../../../lib/supabase";
 import { useAuth } from "@clerk/clerk-expo";
 import HorizontalVideoScroll from "./HorizontalVideoScroll";
 import VideoSectionHeader from "./VideoSectionHeader";
-import {
-  fetchVideoContext,
-  fetchUserVideoViews,
-  persistVideoSelection,
-} from "../../requests";
-import { setUserVideoViews } from "../../store/actions/dataActions";
+import { fetchUserVideoViews } from "../../requests";
 import ChannelVideoList from "./ChannelVideoList";
 import ChannelHeader from "./ChannelHeader";
 import FilterVideos from "./FilterVideos";
 import { isWebScreenWidth } from "../../helpers/helpers";
-import VideoActionChoiceModal from "./VideoActionChoiceModal";
+
+export type OpenVideo = (
+  videoId: string,
+  recordId: string,
+  clip?: number,
+) => void;
 
 interface VideoListProps {
   routeChannelId?: string | null;
   onNavigateHome?: () => void;
   onNavigateChannel?: (channelId: string) => void;
-  onNavigateVideo?: (videoId: string, clip?: number) => void;
-  onNavigateComposition?: (videoRecordId: string) => void;
+  onNavigateVideo: OpenVideo;
   compact?: boolean;
-  selectionMode?: "default" | "composition";
+  loadingVideo?: boolean;
 }
 
 const VideoList: React.FC<VideoListProps> = ({
   routeChannelId = null,
   onNavigateHome,
   onNavigateChannel,
-  onNavigateVideo,
-  onNavigateComposition,
+  onNavigateVideo: handleWatchPress,
   compact = false,
-  selectionMode = "default",
+  loadingVideo = false,
 }) => {
   const dispatch = useDispatch();
   const supabase = useSupabaseWithClerk();
@@ -58,12 +53,6 @@ const VideoList: React.FC<VideoListProps> = ({
   const { width } = useWindowDimensions();
   const isWeb = Platform.OS === "web";
   const isWebScreen = isWebScreenWidth(width);
-  const [loadingVideo, setLoadingVideo] = useState(false);
-  const [pendingVideoAction, setPendingVideoAction] = useState<{
-    videoId: string;
-    recordId: string;
-    clip?: number;
-  } | null>(null);
   const selectedChannelId = useSelector(
     (state: RootState) => state.selectedChannelId,
   );
@@ -131,87 +120,6 @@ const VideoList: React.FC<VideoListProps> = ({
   );
   const videoResultsArray = Object.values(videoResults);
 
-  const startShadowingVideo = async (
-    videoId: string,
-    recordId: string,
-    clip?: number,
-  ) => {
-    if (isWeb && onNavigateVideo) {
-      const selectedVideo = allVideos.find(
-        (video) =>
-          String(video.id) === String(recordId) || video.video_id === videoId,
-      );
-      if (selectedVideo) {
-        onNavigateVideo(selectedVideo.video_id, clip);
-      }
-      return;
-    }
-
-    setLoadingVideo(true);
-    try {
-      const { videoContext, videoView } = await fetchVideoContext({
-        supabase: rawSupabase,
-        videoId,
-        recordId,
-        clip,
-        userId,
-      });
-
-      if (userId && videoView) {
-        dispatch(addUserVideoView(videoView));
-      }
-      dispatch(setCurrentVideo(videoContext));
-      dispatch(setCurrentMode("shadow"));
-      dispatch(setSelectedChannelId(null));
-
-      await persistVideoSelection({
-        supabase,
-        userId,
-        recordId,
-        currentSentence: videoContext.currentSentence,
-        currentMode: "shadow",
-      });
-    } catch (error) {
-      console.error("Error loading video:", error);
-    } finally {
-      setLoadingVideo(false);
-    }
-  };
-
-  const handleWatchPress = (
-    videoId: string,
-    recordId: string,
-    clip?: number,
-  ) => {
-    if (loadingVideo) return;
-    if (selectionMode === "composition" && onNavigateComposition) {
-      onNavigateComposition(String(recordId));
-      return;
-    }
-    setPendingVideoAction({ videoId, recordId, clip });
-  };
-
-  const pendingVideo = pendingVideoAction
-    ? allVideos.find(
-        (video) =>
-          String(video.id) === String(pendingVideoAction.recordId) ||
-          video.video_id === pendingVideoAction.videoId,
-      )
-    : null;
-
-  const handleChooseComposition = () => {
-    if (!pendingVideoAction) return;
-    onNavigateComposition?.(String(pendingVideoAction.recordId));
-    setPendingVideoAction(null);
-  };
-
-  const handleChooseShadowing = () => {
-    if (!pendingVideoAction) return;
-    const { videoId, recordId, clip } = pendingVideoAction;
-    setPendingVideoAction(null);
-    startShadowingVideo(videoId, recordId, clip);
-  };
-
   const handleChannelPress = (channelId: string) => {
     if (isWeb && onNavigateChannel) {
       onNavigateChannel(channelId);
@@ -267,15 +175,6 @@ const VideoList: React.FC<VideoListProps> = ({
         .slice(0, 8),
     [channelSortIndexById, targetLanguageVideos],
   );
-  const videoActionModal = (
-    <VideoActionChoiceModal
-      visible={Boolean(pendingVideoAction)}
-      videoTitle={pendingVideo?.title}
-      onClose={() => setPendingVideoAction(null)}
-      onChooseComposition={handleChooseComposition}
-      onChooseShadowing={handleChooseShadowing}
-    />
-  );
 
   if (selectedChannel) {
     const channelVideos = allVideos
@@ -286,23 +185,20 @@ const VideoList: React.FC<VideoListProps> = ({
           new Date(a.release_date ?? a.created_at ?? 0).getTime(),
       );
     return (
-      <>
-        <ChannelVideoList
-          channel={selectedChannel}
-          videos={channelVideos}
-          handleWatchPress={handleWatchPress}
-          loadingVideo={loadingVideo}
-          compact={compact}
-          onBack={() => {
-            if (isWeb) {
-              onNavigateHome?.();
-            } else {
-              dispatch(setSelectedChannelId(null));
-            }
-          }}
-        />
-        {videoActionModal}
-      </>
+      <ChannelVideoList
+        channel={selectedChannel}
+        videos={channelVideos}
+        handleWatchPress={handleWatchPress}
+        loadingVideo={loadingVideo}
+        compact={compact}
+        onBack={() => {
+          if (isWeb) {
+            onNavigateHome?.();
+          } else {
+            dispatch(setSelectedChannelId(null));
+          }
+        }}
+      />
     );
   }
 
@@ -481,6 +377,7 @@ const VideoList: React.FC<VideoListProps> = ({
 
                       <HorizontalVideoScroll
                         videos={channelVideos}
+                        maxVisible={10}
                         handleWatchPress={handleWatchPress}
                         loadingVideo={loadingVideo}
                         onViewAll={() => handleChannelPress(channel.channel_id)}
@@ -494,7 +391,6 @@ const VideoList: React.FC<VideoListProps> = ({
           }}
         </FilterVideos>
       </ScrollView>
-      {videoActionModal}
     </View>
   );
 };
