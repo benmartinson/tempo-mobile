@@ -791,17 +791,24 @@ export async function searchTranscriptWord({
   word,
   videos,
   currentVideoId,
+  currentVideoRecordId,
   signal,
 }: {
   supabase: any;
   word: string;
   videos: Video[];
   currentVideoId: string;
+  currentVideoRecordId: string;
   signal: AbortSignal;
 }): Promise<TranscriptPhraseMatch[]> {
   const token = transcriptWord(word);
   if (!token) return [];
-  const others = videos.filter((video) => video.video_id !== currentVideoId);
+  // transcript_segment.video_id references video.id, not the YouTube ID.
+  const others = videos.filter(
+    (video) =>
+      video.video_id.trim() !== currentVideoId.trim() &&
+      String(video.id) !== String(currentVideoRecordId),
+  );
   const matches: TranscriptPhraseMatch[] = [];
 
   // Bound the PostgREST URL size and stop querying as soon as nine clips fit.

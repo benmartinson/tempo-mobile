@@ -197,8 +197,15 @@ const FullSegmentTranscriptBubble: React.FC<
     if (openExamples) {
       openExamples({
         videoId: currentVideo.videoId,
+        recordId: currentVideo.recordId,
         sentenceIndex: currentVideo.currentSentence,
         word: word.word,
+        playSnippet: playWordSnippet
+          ? (slow) => {
+              videoPractice?.examplePlayer.current?.pause();
+              playWordSnippet(word, slow);
+            }
+          : undefined,
         sentenceText: currentSentenceText,
         vocabCache,
         onVocabCacheUpdate,

@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { sendAudioForTranscription } from "../../helpers/streaming_helpers";
 import ShadowTab from "./ShadowTab";
 
-let mockWidth, mockRecording;
+let mockWidth;
 const mockState = {
   currentVideo: {
     currentSentence: 0,
@@ -60,10 +60,10 @@ jest.mock("../../helpers/streaming_helpers", () => ({
   sendAudioForTranscription: jest.fn(),
 }));
 jest.mock("../../hooks/useRecording", () => ({
-  useRecording: (options) => {
-    mockRecording = options;
-    return {};
-  },
+  useRecording: ({ onRecordingComplete }) => ({
+    hasPermission: true,
+    stopRecording: (discard) => !discard && onRecordingComplete("recording"),
+  }),
 }));
 jest.mock("../../hooks/useVoiceCommand", () => ({
   useVoiceCommand: () => ({ stopListening: jest.fn() }),
@@ -79,11 +79,34 @@ jest.mock("@expo/vector-icons/MaterialIcons", () => () => null);
 jest.mock("@expo/vector-icons/Feather", () => () => null);
 jest.mock("./SelectVideoPrompt", () => () => null);
 jest.mock("./SettingsModal", () => () => null);
-jest.mock("./CountdownTimer", () => () => null);
+jest.mock("./CountdownTimer", () => ({ onStopRecording }) => (
+  <button data-stop onClick={onStopRecording}>
+    Stop
+  </button>
+));
 jest.mock("./VoiceCommands", () => () => null);
 jest.mock("./ShadowSettingsButtons", () => () => null);
-jest.mock("./MemorizeContent", () => () => <span>Practice</span>);
-jest.mock("../common/RecordingControls", () => () => null);
+jest.mock(
+  "./MemorizeContent",
+  () =>
+    ({ segmentNav, recordingControls, recordingStatus }) => (
+      <div>
+        Practice{segmentNav}
+        {recordingControls}
+        {recordingStatus}
+      </div>
+    ),
+);
+jest.mock("../common/RecordingControls", () => ({ onMic, onTrash }) => (
+  <>
+    <button data-mic onClick={onMic}>
+      Record
+    </button>
+    <button data-discard onClick={onTrash}>
+      Discard
+    </button>
+  </>
+));
 jest.mock("../common/TooltipModal", () => () => null);
 jest.mock("../common/WalkthroughModal", () => () => null);
 jest.mock("../common/NoCreditsModal", () => () => null);
@@ -126,6 +149,9 @@ test.each([
             onSegmentActionChange={jest.fn()}
             handleNextSentence={next}
             setPlayerSpeed={jest.fn()}
+            pausePlayer={jest.fn()}
+            mutePlayer={jest.fn()}
+            unMutePlayer={jest.fn()}
             playSentence={replay}
             shadowMode="shadow"
             orderedCharacters={[]}
@@ -134,10 +160,20 @@ test.each([
         ),
       );
       const player = host.querySelector("[data-player]");
-      await act(async () => mockRecording.onRecordingComplete("recording"));
+      const click = (selector) =>
+        act(async () => host.querySelector(selector).click());
+      expect(host.querySelector("[data-next]")).not.toBeNull();
+      await click("[data-mic]");
+      expect(host.querySelector("[data-next]")).toBeNull();
+      await click("[data-discard]");
+      expect(host.querySelector("[data-next]")).not.toBeNull();
+      await click("[data-mic]");
+      await click("[data-stop]");
       expect(host.textContent).toContain("Analyzing...");
+      expect(host.querySelector("[data-next]")).toBeNull();
       expect(player.parentElement.style.display).not.toBe("none");
       await act(async () => finish({ transcript: "hola" }));
+      expect(host.querySelector("[data-next]")).not.toBeNull();
       expect(player.parentElement.style.display).toBe("none");
       const wallpaper = host.querySelector("[data-background]");
       expect(wallpaper.style.height).toBe("100%");

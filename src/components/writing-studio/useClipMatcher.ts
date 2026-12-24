@@ -4,7 +4,7 @@ import {
   searchTranscriptWord,
   type TranscriptPhraseMatch,
 } from "../../requests";
-import type { Video } from "../../types";
+import type { Video, VideoContext } from "../../types";
 import type { YouTubePlayerHandle } from "../common/YouTubePlayer";
 import { splitDraftIntoSentences } from "./helpers";
 
@@ -20,7 +20,7 @@ interface UseClipMatcherParams {
   transcriptSourceVideo: Video | null;
   transcriptSourceSegmentRange: TranscriptSourceSegmentRange | null;
   localClipMatch?: TranscriptPhraseMatch | null;
-  wordSourceVideoId?: string;
+  wordSource?: Pick<VideoContext, "videoId" | "recordId"> | null;
   resetKey?: string;
 }
 
@@ -31,7 +31,7 @@ export const useClipMatcher = ({
   transcriptSourceVideo,
   transcriptSourceSegmentRange,
   localClipMatch,
-  wordSourceVideoId,
+  wordSource,
   resetKey = "",
 }: UseClipMatcherParams) => {
   const [matches, setMatches] = useState<TranscriptPhraseMatch[]>([]);
@@ -132,7 +132,7 @@ export const useClipMatcher = ({
   }, [clearClipMatches, resetKey]);
 
   useEffect(() => {
-    if (wordSourceVideoId && activeSearchPhrase) {
+    if (wordSource && activeSearchPhrase) {
       const controller = new AbortController();
       const { signal } = controller;
       clearClipMatches();
@@ -142,13 +142,19 @@ export const useClipMatcher = ({
         supabase: publicSupabase,
         word: activeSearchPhrase,
         videos: targetLanguageVideos,
-        currentVideoId: wordSourceVideoId,
+        currentVideoId: wordSource.videoId,
+        currentVideoRecordId: wordSource.recordId,
         signal,
       })
         .then((results) => {
           if (signal.aborted) return;
-          setMatches(results);
-          const first = results[0];
+          const otherClips = results.filter(
+            (clip) =>
+              clip.videoId.trim() !== wordSource.videoId.trim() &&
+              String(clip.videoRecordId) !== String(wordSource.recordId),
+          );
+          setMatches(otherClips);
+          const first = otherClips[0];
           if (!first) return;
           setSelectedMatch(first);
           setPlayerTime(first.start);
@@ -370,7 +376,7 @@ export const useClipMatcher = ({
     clearPlaybackTimeouts,
     localClipMatch,
     localClipMatchKey,
-    wordSourceVideoId,
+    wordSource,
     publicSupabase,
     queueMatchPlayback,
     resetKey,

@@ -1163,31 +1163,30 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
       }}
     />
   );
-  const sentenceNavElement = (
-    <NavSwitcher
-      onPrev={() => handleShadowPreviousSentence()}
-      onNext={handleShadowNextSentence}
-      currentIndex={currentSentenceIndex}
-      totalItems={currentVideo.sentences.length}
-      sentences={currentVideo.sentences}
-      onPlayClip={onPlayClip}
-      videoId={currentVideo.videoId}
-      recordId={currentVideo.recordId}
-      style={styles.practiceNavigation}
-      showSearchIcon={!isWebScreen}
-      compact
-      hasSearch={!isRecordingMode}
-      navigationDisabled={isRecordingMode}
-    >
-      <Text style={styles.segmentNavText} numberOfLines={1}>
-        Segment {currentSentenceIndex + 1}
-        <Text style={styles.segmentTotal}>
-          {" "}
-          of {currentVideo.sentences.length}
+  const sentenceNavElement =
+    isRecordingMode || isRecording || isProcessing ? null : (
+      <NavSwitcher
+        onPrev={() => handleShadowPreviousSentence()}
+        onNext={handleShadowNextSentence}
+        currentIndex={currentSentenceIndex}
+        totalItems={currentVideo.sentences.length}
+        sentences={currentVideo.sentences}
+        onPlayClip={onPlayClip}
+        videoId={currentVideo.videoId}
+        recordId={currentVideo.recordId}
+        style={styles.practiceNavigation}
+        showSearchIcon={!isWebScreen}
+        compact
+      >
+        <Text style={styles.segmentNavText} numberOfLines={1}>
+          Segment {currentSentenceIndex + 1}
+          <Text style={styles.segmentTotal}>
+            {" "}
+            of {currentVideo.sentences.length}
+          </Text>
         </Text>
-      </Text>
-    </NavSwitcher>
-  );
+      </NavSwitcher>
+    );
   const errorBannerElement = error ? (
     <View style={styles.errorContainer}>
       <View style={styles.errorContent}>
@@ -1449,10 +1448,7 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
     statusContent: statusContentElement,
     streamBanner: streamBannerElement,
     contentTabs: contentTabsElement,
-    sentenceNav:
-      !isProcessing && (isVoiceMode || accuracyResult)
-        ? sentenceNavElement
-        : null,
+    sentenceNav: isVoiceMode || accuracyResult ? sentenceNavElement : null,
     settingsButtons: settingsButtonsElement,
     overlays: overlaysElement,
   };

@@ -9,12 +9,15 @@ import { useVideoPractice, VideoPracticeLayout } from "./WordExamples";
 
 let mockWidth = 1280;
 let mockHeight = 800;
+const playWordSnippet = jest.fn();
+const mockPauseExample = jest.fn();
 const mockState = {
   userSettings: {},
   allChannels: [],
   allVideos: [],
   currentVideo: {
     videoId: "original",
+    recordId: "17",
     videoViewId: 42,
     currentSentence: 0,
     focusVocab: [],
@@ -58,9 +61,13 @@ jest.mock("./DifficultySlider", () => () => null);
 jest.mock("./WordModal", () => () => {
   throw new Error("Unexpected modal");
 });
-jest.mock("./YouTubePlayer", () => ({ videoId }) => (
-  <div data-video={videoId}>{videoId}</div>
-));
+jest.mock("./YouTubePlayer", () => {
+  const { useImperativeHandle } = require("react");
+  return ({ videoId, ref }) => {
+    useImperativeHandle(ref, () => ({ pause: mockPauseExample }));
+    return <div data-video={videoId}>{videoId}</div>;
+  };
+});
 jest.mock("react-native", () => {
   const button = ({ children, onPress, accessibilityLabel }) => (
     <button aria-label={accessibilityLabel} onClick={onPress}>
@@ -114,7 +121,7 @@ function renderPractice({ isRecording = false, difficulty = 0 } = {}) {
             currentSentence={{ index: 0, words, text: "Hola mundo" }}
             localDifficulty={difficulty}
             isRecording={isRecording}
-            playWordSnippet={jest.fn()}
+            playWordSnippet={playWordSnippet}
             time={0}
           />
         </PracticeSurface>
@@ -226,6 +233,7 @@ test("opens immediately and translates the original sentence independently of th
     expect.objectContaining({
       word: "mundo",
       currentVideoId: "original",
+      currentVideoRecordId: "17",
     }),
   );
   expect(originalWord.closest("[hidden]")).not.toBeNull();
@@ -239,14 +247,22 @@ test("opens immediately and translates the original sentence independently of th
   expect(examples.textContent).not.toContain("World");
   expect(examples.textContent).not.toContain("Other meanings");
   expect(host.textContent).toContain("Searching");
-  expect(host.querySelector('[aria-label^="Play original word"]')).toBeNull();
+  expect(
+    panel.querySelectorAll('[aria-label^="Play original word"]'),
+  ).toHaveLength(2);
+  expect(
+    examples.querySelector('[aria-label^="Play original word"]'),
+  ).toBeNull();
   const segmentWords = Array.from({ length: 50 }, (_, i) =>
     i === 32 ? "mundo" : "la",
   );
   await act(async () =>
     finishSearch([
+      { videoId: "original", videoRecordId: 17, segmentId: 1 },
+      { videoId: "original", videoRecordId: 17, segmentId: 53 },
       {
         videoId: "example",
+        videoRecordId: 18,
         start: 12,
         end: 15,
         segmentWords,
@@ -255,6 +271,16 @@ test("opens immediately and translates the original sentence independently of th
     ]),
   );
   expect(examples.textContent).toContain("example");
+  expect(examples.textContent).toContain("Clip 1 of 1");
+  await click("Play original word slowly");
+  await click("Play original word");
+  const selected = { word: "mundo", start: 1, end: 2 };
+  expect(playWordSnippet.mock.calls).toEqual([
+    [selected, true],
+    [selected, false],
+  ]);
+  expect(mockPauseExample).toHaveBeenCalledTimes(2);
+  expect(searchTranscriptWord).toHaveBeenCalledTimes(1);
   expect(panel.textContent).toContain("WorldOther meaningsEarthSociety");
   expect(fetchVocabTranslation).toHaveBeenCalledTimes(1);
   expect(host.querySelector('[aria-label="Replay clip"]')).not.toBeNull();
@@ -266,6 +292,25 @@ test("opens immediately and translates the original sentence independently of th
   expect(host.querySelector("[data-practice] button")).toBe(originalWord);
   expect(originalWord.closest("[hidden]")).toBeNull();
 });
+
+test.each([
+  { videoId: "original", videoRecordId: 18 },
+  { videoId: "alias", videoRecordId: 17 },
+])(
+  "shows no other videos when only the source matches by %j",
+  async (match) => {
+    searchTranscriptWord.mockResolvedValue([match]);
+    fetchVocabTranslation.mockResolvedValue({
+      translation: "world",
+      alternateMeanings: [],
+    });
+    await click("mundo");
+    expect(host.textContent).toContain("No other videos found for this word");
+    expect(host.querySelectorAll("[data-video]")).toHaveLength(1);
+    expect(host.querySelector('[aria-label="Replay clip"]')).toBeNull();
+    expect(host.textContent).toContain("Translation in ContextWorld");
+  },
+);
 
 test("both players resize together with the close button after the scroll area", async () => {
   const original = host.querySelector('[data-video="original"]');
@@ -331,6 +376,11 @@ test("keeps the translation accessible in the full-width mobile examples panel",
   ).parentElement;
   expect(examples.textContent).toContain("MundoTranslation in ContextWorld");
   expect(examples.textContent).toContain("Other meaningsEarth");
+  await click("Play original word");
+  expect(playWordSnippet).toHaveBeenCalledWith(
+    { word: "mundo", start: 1, end: 2 },
+    false,
+  );
   expect(host.querySelector("[data-practice]").textContent).not.toContain(
     "World",
   );

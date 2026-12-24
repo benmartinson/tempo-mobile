@@ -34,7 +34,9 @@ import type { YouTubePlayerHandle } from "./YouTubePlayer";
 
 type Examples = WordTranslationOptions & {
   videoId: string;
+  recordId: string;
   sentenceIndex: number;
+  playSnippet?: (slow: boolean) => void;
 };
 
 type VideoPractice = {
@@ -64,9 +66,35 @@ function WordTranslation({ selection }: { selection: Examples }) {
     });
   return (
     <View style={styles.definition} accessibilityLiveRegion="polite">
-      <Text style={styles.word}>
-        {capitalize(transcriptWord(selection.word))}
-      </Text>
+      <View style={styles.wordRow}>
+        <Text style={styles.word}>
+          {capitalize(transcriptWord(selection.word))}
+        </Text>
+        {selection.playSnippet && (
+          <>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Play original word"
+              style={styles.playButton}
+              onPress={() => selection.playSnippet?.(false)}
+            >
+              <MaterialIcons name="play-arrow" size={22} color="#3d3a52" />
+            </TouchableOpacity>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Play original word slowly"
+              style={styles.playButton}
+              onPress={() => selection.playSnippet?.(true)}
+            >
+              <MaterialIcons
+                name="slow-motion-video"
+                size={22}
+                color="#3d3a52"
+              />
+            </TouchableOpacity>
+          </>
+        )}
+      </View>
       <View style={styles.translationBox}>
         <Text accessibilityRole="header" style={styles.translationLabel}>
           Translation in Context
@@ -115,7 +143,7 @@ export function VideoPracticeLayout({
   const token = examples ? transcriptWord(examples.word) : "";
   const cm = useClipMatcher({
     activeSearchPhrase: token,
-    wordSourceVideoId: examples?.videoId,
+    wordSource: examples,
     resetKey: String(attempt),
     publicSupabase: supabase,
     targetLanguageVideos: videos,
@@ -269,7 +297,23 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     gap: 14,
   },
+  wordRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    maxWidth: "100%",
+    gap: 8,
+  },
+  playButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#f2f3fa",
+  },
   word: {
+    flexShrink: 1,
     textAlign: "center",
     fontSize: 26,
     fontWeight: "700",

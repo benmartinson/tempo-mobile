@@ -162,9 +162,11 @@ const MemorizeContent: React.FC<MemorizeContentProps> = ({
   return (
     <View style={styles.container}>
       <View style={[styles.header, narrow && styles.narrowHeader]}>
-        <View style={separateControls ? styles.fullRow : styles.side}>
-          <View style={styles.segmentNav}>{segmentNav}</View>
-        </View>
+        {(!separateControls || segmentNav) && (
+          <View style={separateControls ? styles.fullRow : styles.side}>
+            <View style={styles.segmentNav}>{segmentNav}</View>
+          </View>
+        )}
         {(!narrow || stackControls) && (
           <View
             style={

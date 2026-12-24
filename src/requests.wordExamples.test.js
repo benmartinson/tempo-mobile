@@ -37,6 +37,7 @@ function setup(...pages) {
       word,
       videos,
       currentVideoId: "video-1",
+      currentVideoRecordId: "1",
       signal: controller.signal,
     });
   return { run, query, supabase, controller };
@@ -57,6 +58,21 @@ test("uses the timestamp of the clicked word, excluding the current video and su
     start: 1.75,
     end: 4.75,
   });
+});
+
+test("excludes every segment of the source video before counting other clips", async () => {
+  const { run, query } = setup([
+    segment(3, "configuran", 1),
+    segment(53, "configuran", 1),
+    segment(18, "configuran", 2),
+  ]);
+  const matches = await run("configuran", [
+    { ...video(1), id: 1, video_id: "alias" },
+    { ...video(3), video_id: "video-1" },
+    video(2),
+  ]);
+  expect(query.in).toHaveBeenCalledWith("video_id", ["2"]);
+  expect(matches.map((clip) => clip.videoId)).toEqual(["video-2"]);
 });
 
 test.each([
