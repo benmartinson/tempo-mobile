@@ -30,7 +30,6 @@ import { useAuth } from "@clerk/clerk-expo";
 import { vocabFormatWord, getDisplayWord } from "../../helpers/helpers";
 import { saveFocusVocabTranslation, transcriptWord } from "../../requests";
 import { useInterpolatedTime } from "../../hooks/useInterpolatedTime";
-import { CHAR_WIDTHS, DEFAULT_CHAR_WIDTH, TEST_CHAR } from "../../constants";
 
 interface FullSegmentTranscriptBubbleProps {
   words?: SegmentWord[];
@@ -46,7 +45,6 @@ interface FullSegmentTranscriptBubbleProps {
   playerSpeed?: number;
   disableGuessModal?: boolean;
   playWordSnippet?: (word: SegmentWord, isSlow?: boolean) => void;
-  revealCounts?: Record<number, number>;
   vocabCache?: VocabCacheEntry[];
   onVocabCacheUpdate?: (entry: VocabCacheEntry) => void;
   attachedTop?: boolean;
@@ -110,7 +108,6 @@ const FullSegmentTranscriptBubble: React.FC<
   playerSpeed = 1,
   disableGuessModal = false,
   playWordSnippet,
-  revealCounts,
   vocabCache,
   onVocabCacheUpdate,
   attachedTop = false,
@@ -511,12 +508,6 @@ const FullSegmentTranscriptBubble: React.FC<
                       practice && styles.practiceMask,
                       isActive && { backgroundColor: "#b9e6bf" },
                       practice && isActive && styles.playingMask,
-                      revealCounts?.[index] != null && {
-                        left:
-                          1 +
-                          (CHAR_WIDTHS[TEST_CHAR ?? word.word.trim()[0]] ??
-                            DEFAULT_CHAR_WIDTH),
-                      },
                     ]}
                   />
                 )}

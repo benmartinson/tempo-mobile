@@ -5,6 +5,7 @@ import { PracticeSurface } from "./PracticeSurface";
 import { ShadowTabLayoutProps } from "./ShadowTabLayoutTypes";
 
 const ShadowTabMobile: React.FC<ShadowTabLayoutProps> = ({
+  showingResult,
   styles,
   errorBanner,
   sentenceNav,
@@ -19,7 +20,7 @@ const ShadowTabMobile: React.FC<ShadowTabLayoutProps> = ({
   return (
     <>
       <View style={styles.container}>
-        <PracticeSurface>
+        <PracticeSurface showingResult={showingResult}>
           {errorBanner}
           {sentenceNav}
           {countdownTimer}

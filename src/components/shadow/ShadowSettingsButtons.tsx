@@ -124,7 +124,7 @@ const ShadowSettingsButtons: React.FC<ShadowSettingsButtonsProps> = ({
         <TouchableOpacity
           accessibilityRole="button"
           accessibilityLabel="Previous results"
-          style={styles.previousResultsButton}
+          style={isWeb ? styles.webIconButton : styles.previousResultsButton}
           onPress={onPreviousResultsPress}
           disabled={previousResultsDisabled}
         >
@@ -138,7 +138,7 @@ const ShadowSettingsButtons: React.FC<ShadowSettingsButtonsProps> = ({
               accessibilityRole="button"
               accessibilityLabel="Practice mode"
               aria-expanded={modeMenuOpen}
-              style={styles.webBubble}
+              style={[styles.webIconButton, styles.webBubble]}
               onPress={() => {
                 setModeMenuOpen((open) => !open);
                 setSpeedMenuOpen(false);
@@ -232,6 +232,7 @@ const ShadowSettingsButtons: React.FC<ShadowSettingsButtonsProps> = ({
       <TouchableOpacity
         accessibilityRole="button"
         accessibilityLabel="Settings"
+        style={isWeb && styles.webIconButton}
         onPress={onSettingsPress}
       >
         <Feather name="settings" size={30} color="#222222" />
@@ -258,15 +259,17 @@ const styles = StyleSheet.create({
   webMenuHost: {
     position: "relative",
   },
+  webIconButton: {
+    width: 36,
+    height: 36,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   webBubble: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: "#e5e7eb",
     backgroundColor: "#fafafa",
-    alignItems: "center",
-    justifyContent: "center",
   },
   webSpeedBubble: {
     width: 44,

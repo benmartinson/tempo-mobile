@@ -1,6 +1,7 @@
 import { ReactNode } from "react";
 
 export interface ShadowTabLayoutProps {
+  showingResult: boolean;
   styles: Record<string, any>;
   errorBanner: ReactNode;
   mobileControls: ReactNode;

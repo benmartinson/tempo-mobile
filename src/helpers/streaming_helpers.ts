@@ -13,18 +13,7 @@ import { decode, encode } from "base64-arraybuffer";
 import { TranscriptionResponse, AccuracyResult } from "../types";
 import { backendFetch } from "./backendFetch";
 import { supabase } from "../../lib/supabase";
-import Constants from "expo-constants";
 import { Platform } from "react-native";
-
-// Backend URLs - all configured in app.config.js
-const config = Constants.expoConfig?.extra;
-
-export const BACKEND_BASE_URL = __DEV__
-  ? // ? config?.productionBaseUrl
-    config?.devBaseUrl
-  : config?.productionBaseUrl;
-// Debug: uncomment to verify which URLs are being used
-// console.log('Environment:', __DEV__ ? 'DEV' : 'PROD', 'Backend:', BACKEND_BASE_URL);
 
 export const generateTTS = async (text: string): Promise<string> => {
   const resp = await backendFetch("/tts", {

@@ -12,6 +12,7 @@ import { capitalize, stripPunctuation } from "../../helpers/helpers";
 import { useWordTranslation } from "../../hooks/useWordTranslation";
 import { MaterialIcons } from "@expo/vector-icons";
 import SmallSlideModal from "./SmallSlideModal";
+import { OtherMeanings } from "./OtherMeanings";
 import { VocabCacheEntry } from "../../types";
 
 interface WordModalProps {
@@ -118,17 +119,8 @@ const WordModal: React.FC<WordModalProps> = ({
           </Pressable>
         </View>
       ) : null}
-      {!isLoading && alternateMeanings.length > 0 && !isHidingTranslation && (
-        <View style={styles.altMeaningsContainer}>
-          <Text style={styles.altMeaningsLabel}>Other meanings</Text>
-          {[...alternateMeanings]
-            .sort((a, b) => a.length - b.length)
-            .map((meaning, i) => (
-              <Text key={i} style={styles.altMeaningText}>
-                {capitalize(meaning)}
-              </Text>
-            ))}
-        </View>
+      {!isLoading && !isHidingTranslation && (
+        <OtherMeanings meanings={alternateMeanings} />
       )}
     </View>
   );
@@ -254,19 +246,6 @@ const styles = StyleSheet.create({
     color: "white",
     fontSize: 16,
     fontWeight: "600",
-  },
-  altMeaningsContainer: {
-    gap: 4,
-    alignItems: "center",
-  },
-  altMeaningsLabel: {
-    fontSize: 13,
-    color: "#999",
-    fontWeight: "500",
-  },
-  altMeaningText: {
-    fontSize: 15,
-    color: "#555",
   },
 });
 

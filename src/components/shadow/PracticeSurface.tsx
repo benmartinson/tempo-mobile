@@ -2,9 +2,15 @@ import React from "react";
 import { ImageBackground, ScrollView, StyleSheet, View } from "react-native";
 import { useVideoPractice } from "../common/WordExamples";
 
-const PANEL_WIDTH = 1024;
+const WIDE_WALLPAPER_THRESHOLD = 960;
 
-export function PracticeSurface({ children }: { children: React.ReactNode }) {
+export function PracticeSurface({
+  children,
+  showingResult = false,
+}: {
+  children: React.ReactNode;
+  showingResult?: boolean;
+}) {
   const { width = 0, wordTranslation } = useVideoPractice() ?? {};
   return (
     <ImageBackground
@@ -13,12 +19,25 @@ export function PracticeSurface({ children }: { children: React.ReactNode }) {
       style={styles.surface}
       imageStyle={[
         styles.wallpaper,
-        width > PANEL_WIDTH && styles.wideWallpaper,
+        !showingResult &&
+          width > WIDE_WALLPAPER_THRESHOLD &&
+          styles.wideWallpaper,
       ]}
     >
-      <ScrollView contentContainerStyle={styles.layout}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.layout,
+          showingResult && styles.centered,
+        ]}
+      >
         {/* Preserve revealed words and hint settings while examples are open. */}
-        <View style={[styles.panel, wordTranslation && styles.hidden]}>
+        <View
+          style={[
+            styles.panel,
+            showingResult && styles.resultPanel,
+            wordTranslation && styles.hidden,
+          ]}
+        >
           {children}
         </View>
         {wordTranslation && (
@@ -52,10 +71,12 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   hidden: { display: "none" },
+  centered: { justifyContent: "center" },
+  resultPanel: { maxWidth: 640, paddingVertical: 20 },
   translationPanel: { width: "auto", maxWidth: "90%" },
   panel: {
     width: "100%",
-    maxWidth: PANEL_WIDTH,
+    maxWidth: 832,
     padding: 12,
     backgroundColor: "white",
     borderColor: "#dce1f4",

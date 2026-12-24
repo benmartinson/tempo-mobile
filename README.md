@@ -76,7 +76,9 @@ pip install -r requirements.txt
 uvicorn chat_stream:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-The app uses `devBaseUrl` (`http://192.168.1.124:8000`) in development and `productionBaseUrl` (App Runner) in production, configured in `app.config.js`.
+For local web development, open `http://localhost:8081`. The app sends recordings to FastAPI at `http://localhost:8000`. Running Uvicorn directly is sufficient for transcription. Check `http://localhost:8000/health` for `soniox_configured`.
+
+For native development, set `devBaseUrl` in `app.config.js` to the computer's LAN address on port 8000. Production builds use `productionBaseUrl` (App Runner).
 
 ### All Accounts and costs
 

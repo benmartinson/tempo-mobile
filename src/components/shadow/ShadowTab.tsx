@@ -80,6 +80,7 @@ import { bindSegmentShortcuts, type SegmentAction } from "./segmentShortcuts";
 const USE_OPENAI_REALTIME_TRANSCRIPTION = false;
 
 interface ShadowTabProps {
+  videoPlayer: React.ReactNode;
   time: number;
   playKey?: number;
   playerSpeed?: number;
@@ -136,6 +137,7 @@ const getWebMicrophonePermissionMessage = (err: unknown): string => {
 };
 
 const ShadowTab: React.FC<ShadowTabProps> = ({
+  videoPlayer,
   time,
   playKey,
   playerSpeed,
@@ -236,6 +238,10 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
   const [accuracyResult, setAccuracyResult] = useState<AccuracyResult | null>(
     null,
   );
+  const showingResult = !isProcessing && !!accuracyResult;
+  useEffect(() => {
+    if (showingResult && playingNow) pausePlayer();
+  }, [showingResult, playingNow, pausePlayer]);
   const [previousResults, setPreviousResults] = useState<
     (AccuracyResult & { recordingId: string }) | null
   >(null);
@@ -359,16 +365,10 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
       if (result) {
         const spokenWords = result.spokenWords.split(/\s+/).filter(Boolean);
         const accuracy = calculateAccuracyFromWords(spokenWords);
-        if (!isWebScreen && !isVoiceMode) {
-          setAccuracyResult(accuracy);
-        } else {
-          setAccuracyResult(null);
-        }
-
+        // Keep the player visible when visiting a previously scored segment.
         setPreviousResults({ ...accuracy, recordingId: null });
       } else {
         setPreviousResults(null);
-        setAccuracyResult(null);
       }
     } catch (err) {
       console.error("Error loading existing shadow result:", err);
@@ -386,6 +386,8 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
 
   useEffect(() => {
     Keyboard.dismiss();
+    setAccuracyResult(null);
+    setPreviousResults(null);
     if (hasPlayedSentence) {
       setHasPlayedSentence(false);
     }
@@ -982,6 +984,7 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
       isRecordingMode ||
       isRecording ||
       isProcessing ||
+      showingResult ||
       isPlayingRecording ||
       isSettingsVisible ||
       showWalkthrough ||
@@ -1236,9 +1239,6 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
           properNouns={orderedCharacters}
           variant={isWebScreen ? "webPanel" : "default"}
           audioUri={audioUri}
-          playerIsPlaying={playerIsPlaying}
-          pausePlayer={pausePlayer}
-          playSentence={playSentence}
           onPlaybackStateChange={setIsPlayingRecording}
           onPlaybackError={setError}
         />
@@ -1442,6 +1442,7 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
   );
   const layoutProps = {
     styles,
+    showingResult,
     errorBanner: errorBannerElement,
     mobileControls: mobileControlsElement,
     countdownTimer: isVoiceMode ? countdownTimerElement : null,
@@ -1456,14 +1457,24 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
     overlays: overlaysElement,
   };
 
-  return isWebScreen ? (
-    <ShadowTabWeb {...layoutProps} />
-  ) : (
-    <ShadowTabMobile {...layoutProps} />
+  return (
+    <>
+      {/* Keep the same player ready for retry and segment navigation. */}
+      <View style={showingResult && styles.hiddenPlayer}>{videoPlayer}</View>
+      <View style={styles.shadowContainer}>
+        {isWebScreen ? (
+          <ShadowTabWeb {...layoutProps} />
+        ) : (
+          <ShadowTabMobile {...layoutProps} />
+        )}
+      </View>
+    </>
   );
 };
 
 export const styles = StyleSheet.create({
+  hiddenPlayer: { display: "none" },
+  shadowContainer: { flex: 1, minHeight: 0 },
   container: {
     flex: 1,
     backgroundColor: "white",

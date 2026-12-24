@@ -19,7 +19,7 @@ import { useSelector } from "react-redux";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { supabase } from "../../../lib/supabase";
 import { VIDEO_NAV_HEIGHT } from "../../constants";
-import { capitalize } from "../../helpers/helpers";
+import { capitalize, isWebScreenWidth } from "../../helpers/helpers";
 import {
   useWordTranslation,
   type WordTranslationOptions,
@@ -29,6 +29,7 @@ import type { RootState } from "../../types";
 import type { OpenVideo } from "../video-list/VideoList";
 import ClipMatcher from "../writing-studio/ClipMatcher";
 import { useClipMatcher } from "../writing-studio/useClipMatcher";
+import { OtherMeanings } from "./OtherMeanings";
 import type { YouTubePlayerHandle } from "./YouTubePlayer";
 
 type Examples = WordTranslationOptions & {
@@ -54,10 +55,13 @@ function WordTranslation({ selection }: { selection: Examples }) {
     (state: RootState) =>
       state.currentVideo?.currentSentence === selection.sentenceIndex,
   );
-  const { translation, isLoading, failed, retry } = useWordTranslation({
-    ...selection,
-    onVocabCacheUpdate: sameSegment ? selection.onVocabCacheUpdate : undefined,
-  });
+  const { translation, alternateMeanings, isLoading, failed, retry } =
+    useWordTranslation({
+      ...selection,
+      onVocabCacheUpdate: sameSegment
+        ? selection.onVocabCacheUpdate
+        : undefined,
+    });
   return (
     <View style={styles.definition} accessibilityLiveRegion="polite">
       <Text style={styles.word}>
@@ -84,6 +88,7 @@ function WordTranslation({ selection }: { selection: Examples }) {
           </Text>
         )}
       </View>
+      <OtherMeanings meanings={alternateMeanings} />
     </View>
   );
 }
@@ -122,7 +127,7 @@ export function VideoPracticeLayout({
   const naturalHeight = Math.round((playerWidth * 9) / 16);
   // Both players can use the space freed when the nav overlays the page.
   const extraHeight = Math.max(0, VIDEO_NAV_HEIGHT - navOffset);
-  const playerHeight = Math.min(
+  const availableHeight = Math.min(
     naturalHeight,
     Math.max(
       150,
@@ -130,6 +135,10 @@ export function VideoPracticeLayout({
         extraHeight,
     ),
   );
+  const playerHeight =
+    !split && isWebScreenWidth(width)
+      ? Math.max(150, availableHeight - 24)
+      : availableHeight;
   const wordTranslation = useMemo(
     () =>
       examples && (
@@ -169,7 +178,7 @@ export function VideoPracticeLayout({
 
   return (
     <PracticeContext.Provider value={context}>
-      <View style={styles.layout}>
+      <View nativeID="video-practice" style={styles.layout}>
         {examples && (
           <View
             style={[

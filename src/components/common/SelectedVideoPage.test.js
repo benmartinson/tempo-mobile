@@ -47,7 +47,7 @@ jest.mock("./YouTubePlayer", () => (props) => {
 });
 jest.mock("../shadow/ShadowTab", () => (props) => {
   mockPractice = props;
-  return null;
+  return props.videoPlayer;
 });
 
 let root;

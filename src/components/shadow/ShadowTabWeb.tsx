@@ -5,6 +5,7 @@ import { PracticeSurface } from "./PracticeSurface";
 import { ShadowTabLayoutProps } from "./ShadowTabLayoutTypes";
 
 const ShadowTabWeb: React.FC<ShadowTabLayoutProps> = ({
+  showingResult,
   styles,
   errorBanner,
   countdownTimer,
@@ -22,7 +23,7 @@ const ShadowTabWeb: React.FC<ShadowTabLayoutProps> = ({
 
   return (
     <>
-      <PracticeSurface>
+      <PracticeSurface showingResult={showingResult}>
         {errorBanner}
         {streamBanner}
         {countdownTimer}

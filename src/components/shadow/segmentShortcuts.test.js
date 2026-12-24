@@ -1,3 +1,4 @@
+/** @jest-environment jsdom */
 import { bindSegmentShortcuts } from "./segmentShortcuts";
 
 function setup({ modal = false } = {}) {
@@ -70,5 +71,79 @@ test("shortcuts stay inactive in dialogs and are removed on exit", () => {
     "keydown",
     listener,
     true,
+  );
+});
+
+describe("practice button focus", () => {
+  let run, unbind;
+  beforeEach(() => {
+    document.body.innerHTML = `
+      <div id="video-practice">
+        <button><span>Next segment</span></button>
+        <div role="button" tabindex="0"><span>Save</span></div>
+        <input />
+      </div>
+      <button id="outside">Outside practice</button>
+    `;
+    run = jest.fn();
+    unbind = bindSegmentShortcuts(document, run);
+  });
+
+  afterEach(() => {
+    unbind();
+    document.body.replaceChildren();
+  });
+
+  const pressKey = (key) =>
+    document.activeElement.dispatchEvent(
+      new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+    );
+
+  test.each(["button", '[role="button"]'])(
+    "a pointer click on a nested icon in %s leaves playback shortcuts available",
+    (selector) => {
+      const button = document.querySelector(selector);
+      const onPress = jest.fn((event) => event.stopPropagation());
+      button.addEventListener("click", onPress);
+      button.focus();
+      button.firstElementChild.dispatchEvent(
+        new MouseEvent("click", { detail: 1, bubbles: true }),
+      );
+      expect(onPress).toHaveBeenCalledTimes(1);
+      expect(document.activeElement).not.toBe(button);
+      pressKey(" ");
+      pressKey("Enter");
+      expect(run.mock.calls).toEqual([["toggle"], ["slow"]]);
+    },
+  );
+
+  test("keyboard focus stays on the button and retains Space and Enter", () => {
+    const button = document.querySelector("button");
+    button.focus();
+    button.click();
+    expect(document.activeElement).toBe(button);
+    expect(pressKey(" ")).toBe(true);
+    expect(pressKey("Enter")).toBe(true);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  test.each(["input", "#outside", "dialog", "after unbind"])(
+    "keeps pointer focus for %s",
+    (target) => {
+      if (target === "after unbind") unbind();
+      if (target === "dialog") {
+        document
+          .querySelector("#video-practice")
+          .setAttribute("role", "dialog");
+      }
+      const control = document.querySelector(
+        target === "input" || target === "#outside" ? target : "button",
+      );
+      control.focus();
+      control.dispatchEvent(
+        new MouseEvent("click", { detail: 1, bubbles: true }),
+      );
+      expect(document.activeElement).toBe(control);
+    },
   );
 });

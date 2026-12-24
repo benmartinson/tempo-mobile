@@ -106,11 +106,6 @@ const MemorizeContent: React.FC<MemorizeContentProps> = ({
     ],
   );
   const [revealedWords, setRevealedWords] = useState<Set<number>>(new Set());
-  const [hintLevels, setHintLevels] = useState<Record<number, number>>({});
-  const resetRevealedWords = useCallback(() => {
-    setRevealedWords(new Set());
-    setHintLevels({});
-  }, []);
 
   // Compute which words would be masked (ignoring reveals) — stable per difficulty/segment
   const baseMaskedIndices = useMemo(
@@ -126,34 +121,20 @@ const MemorizeContent: React.FC<MemorizeContentProps> = ({
     return masked;
   }, [baseMaskedIndices, revealedWords]);
 
-  // How many characters to reveal per hint level
-  const revealCounts = useMemo(() => {
-    const counts: Record<number, number> = {};
-    for (const [indexStr, level] of Object.entries(hintLevels)) {
-      const index = Number(indexStr);
-      if (level === 1) counts[index] = 1;
-    }
-    return counts;
-  }, [hintLevels, currentSentence.index, difficulty]);
-
-  // Reset revealed words and manual override on segment change or recording toggle
   useEffect(() => {
-    setRevealedWords(new Set());
-    setHintLevels({});
     setManualOverride(null);
   }, [currentSentence.index]);
 
   useEffect(() => {
     setRevealedWords(new Set());
-    setHintLevels({});
-  }, [isRecording]);
+  }, [currentSentence.index, isRecording]);
 
   const difficultySlider = (
     <DifficultySlider
       difficulty={difficulty}
       onDifficultyChange={(d) => {
         setDifficulty(d);
-        resetRevealedWords();
+        setRevealedWords(new Set());
       }}
       variant="compact"
     />
@@ -171,31 +152,10 @@ const MemorizeContent: React.FC<MemorizeContentProps> = ({
       showFullText
       disableGuessModal={isRecording}
       playWordSnippet={playWordSnippet}
-      revealCounts={revealCounts}
       vocabCache={vocabCache}
       onVocabCacheUpdate={onVocabCacheUpdate}
       onWordPress={(index) => {
-        if (isRecording) {
-          // During recording: progressive hint reveal
-          const currentLevel = hintLevels[index] ?? 0;
-          const wordText = currentSentence.words?.[index]?.word?.trim() ?? "";
-          const skipHint = /^\d/.test(wordText) || wordText.length <= 1;
-          if (currentLevel === 0 && !skipHint) {
-            setHintLevels((prev) => ({ ...prev, [index]: 1 }));
-          } else {
-            setRevealedWords((prev) => {
-              const next = new Set(prev);
-              next.add(index);
-              return next;
-            });
-          }
-        } else {
-          setRevealedWords((prev) => {
-            const next = new Set(prev);
-            next.add(index);
-            return next;
-          });
-        }
+        setRevealedWords((prev) => new Set(prev).add(index));
       }}
     />
   );

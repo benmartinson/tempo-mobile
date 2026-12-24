@@ -1,4 +1,13 @@
-import { BACKEND_BASE_URL } from "./streaming_helpers";
+import Constants from "expo-constants";
+import { Platform } from "react-native";
+
+const config = Constants.expoConfig?.extra;
+// Local web and FastAPI run on the same machine. A native device needs the LAN address.
+const BACKEND_BASE_URL = __DEV__
+  ? Platform.OS === "web"
+    ? "http://localhost:8000"
+    : config?.devBaseUrl
+  : config?.productionBaseUrl;
 
 type GlobalCache = typeof globalThis & {
   __tempoClerkSupabaseGetToken?: (opts?: {

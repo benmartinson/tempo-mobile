@@ -27,6 +27,9 @@ import ProfileModal from "../ProfileModal";
 import { isWebScreenWidth } from "../../helpers/helpers";
 import { useVideoPractice } from "./WordExamples";
 
+// Reserve all three buttons and their gaps even when Previous results is hidden.
+const WEB_SETTINGS_SPACE = 3 * (36 + 12);
+
 // Keep the bar in the tab order and use its full height as the hover target.
 const videoNavigationCss = `
   @media (hover: hover) and (pointer: fine) {
@@ -144,7 +147,7 @@ const NavTabBanner: React.FC = () => {
           style={[
             styles.centerArea,
             isWebScreen && styles.webCenterArea,
-            isWebScreen && width < windowWidth && styles.splitCenterArea,
+            isWebScreen && width === windowWidth && styles.fullWidthCenterArea,
           ]}
         >
           <TouchableOpacity
@@ -248,15 +251,15 @@ const styles = StyleSheet.create({
   },
   webCenterArea: {
     marginTop: 0,
-  },
-  splitCenterArea: {
     minWidth: 0,
-    paddingRight: 126,
+  },
+  fullWidthCenterArea: {
+    marginLeft: WEB_SETTINGS_SPACE,
   },
   webSettings: {
-    position: "absolute",
-    right: 82,
-    top: 12,
+    width: WEB_SETTINGS_SPACE,
+    paddingRight: 12,
+    alignItems: "flex-end",
     zIndex: 1,
   },
   tabSelector: {

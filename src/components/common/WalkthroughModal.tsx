@@ -13,7 +13,7 @@ const slides = [
   },
   {
     title: "Adjusting Difficulty",
-    body: "Use the Hints slider below the video to hide or reveal words. Select a word to see its translation in context. During recording, select a hidden word to reveal a hint.",
+    body: "Use the Hints slider below the video to hide or reveal words. Tap a hidden word once to reveal it in full, even while recording. When you’re not recording, tap a visible word to see its translation in context.",
   },
   {
     title: "Best Approach?",

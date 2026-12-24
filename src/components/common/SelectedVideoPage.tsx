@@ -386,91 +386,92 @@ const SelectedVideoPage: React.FC = () => {
   const endTime =
     (currentSentenceObject?.end ?? 0) + getEndPadding(currentSentenceIndex);
 
+  const videoPlayer = (
+    <View style={[styles.videoContainer, { height: playerHeight }]}>
+      <YouTubePlayer
+        ref={playerRef}
+        videoId={currentVideo.videoId}
+        clip={{
+          index: currentSentenceObject?.index,
+          text: currentSentenceObject?.text,
+          words: currentSentenceObject?.words,
+          start: startTime,
+          end: endTime,
+        }}
+        autoplay={autoplay}
+        hideWebCaptions
+        refreshKey={videoRefreshKey}
+        setTime={handleSetTime}
+        muted={playerMuted}
+        playbackSpeed={playerSpeed}
+        startTime={startTimeForPlayer}
+        onPlayingStateChange={(playing) => {
+          setPlayingNow(playing);
+          if (playing) examplePlayer.current?.pause();
+          handlePlayingStateChange(playing);
+        }}
+      />
+      <Pressable
+        style={styles.replaySurface}
+        accessibilityRole="button"
+        accessibilityLabel={playingNow ? "Pause video" : "Replay segment"}
+        nativeID="segment-replay-surface"
+        onPress={() => segmentActionRef.current?.("toggle")}
+        onHoverIn={() => setShowShortcuts(true)}
+        onHoverOut={() => setShowShortcuts(false)}
+      >
+        {showShortcuts && (
+          <View pointerEvents="none" style={styles.shortcutBubble}>
+            <Text style={styles.shortcutText}>
+              <Text style={styles.shortcutKey}>Click video</Text> or press{" "}
+              <Text style={styles.shortcutKey}>Space</Text>{" "}
+              {playingNow ? "to pause" : "to replay the segment"}
+            </Text>
+            <Text style={styles.shortcutText}>
+              <Text style={styles.shortcutKey}>Return</Text> to replay at 0.75×
+            </Text>
+            {!wordTranslation && (
+              <Text style={styles.shortcutText}>
+                <Text style={styles.shortcutKey}>Microphone</Text> to record
+              </Text>
+            )}
+          </View>
+        )}
+      </Pressable>
+    </View>
+  );
+
   return (
     <View
       style={styles.container}
       onLayout={(event) => setNavOffset(event.nativeEvent.layout.y)}
     >
-      <View style={[styles.videoContainer, { height: playerHeight }]}>
-        <YouTubePlayer
-          ref={playerRef}
-          videoId={currentVideo.videoId}
-          clip={{
-            index: currentSentenceObject?.index,
-            text: currentSentenceObject?.text,
-            words: currentSentenceObject?.words,
-            start: startTime,
-            end: endTime,
-          }}
-          autoplay={autoplay}
-          hideWebCaptions
-          refreshKey={videoRefreshKey}
-          setTime={handleSetTime}
-          muted={playerMuted}
-          playbackSpeed={playerSpeed}
-          startTime={startTimeForPlayer}
-          onPlayingStateChange={(playing) => {
-            setPlayingNow(playing);
-            if (playing) examplePlayer.current?.pause();
-            handlePlayingStateChange(playing);
-          }}
-        />
-        <Pressable
-          style={styles.replaySurface}
-          accessibilityRole="button"
-          accessibilityLabel={playingNow ? "Pause video" : "Replay segment"}
-          nativeID="segment-replay-surface"
-          onPress={() => segmentActionRef.current?.("toggle")}
-          onHoverIn={() => setShowShortcuts(true)}
-          onHoverOut={() => setShowShortcuts(false)}
-        >
-          {showShortcuts && (
-            <View pointerEvents="none" style={styles.shortcutBubble}>
-              <Text style={styles.shortcutText}>
-                <Text style={styles.shortcutKey}>Click video</Text> or press{" "}
-                <Text style={styles.shortcutKey}>Space</Text>{" "}
-                {playingNow ? "to pause" : "to replay the segment"}
-              </Text>
-              <Text style={styles.shortcutText}>
-                <Text style={styles.shortcutKey}>Return</Text> to replay at
-                0.75×
-              </Text>
-              {!wordTranslation && (
-                <Text style={styles.shortcutText}>
-                  <Text style={styles.shortcutKey}>Microphone</Text> to record
-                </Text>
-              )}
-            </View>
-          )}
-        </Pressable>
-      </View>
-      <View style={styles.shadowContainer}>
-        <ShadowTab
-          time={time}
-          playKey={playKey}
-          handleNextSentence={handleNextSentence}
-          handlePreviousSentence={handlePreviousSentence}
-          playSentence={playSentence}
-          setPlayerSpeed={setPlayerSpeed}
-          pausePlayer={pausePlayer}
-          playWordSnippet={(word: SegmentWord) =>
-            playClipSnippet(word.start - 0.3, word.end + 0.3)
-          }
-          onPlayClip={handlePlayClip}
-          playClipSnippet={playClipSnippet}
-          playerIsPlaying={playerIsPlaying}
-          playingNow={playingNow}
-          playerSpeed={playerSpeed}
-          isLoadingInsights={loadedSegmentKey !== segmentKey}
-          orderedCharacters={orderedCharacters}
-          mutePlayer={mutePlayer}
-          unMutePlayer={unMutePlayer}
-          shadowMode={shadowMode}
-          setShadowMode={setShadowMode}
-          setAutoplay={setAutoplay}
-          onSegmentActionChange={registerSegmentAction}
-        />
-      </View>
+      <ShadowTab
+        videoPlayer={videoPlayer}
+        time={time}
+        playKey={playKey}
+        handleNextSentence={handleNextSentence}
+        handlePreviousSentence={handlePreviousSentence}
+        playSentence={playSentence}
+        setPlayerSpeed={setPlayerSpeed}
+        pausePlayer={pausePlayer}
+        playWordSnippet={(word: SegmentWord) =>
+          playClipSnippet(word.start - 0.3, word.end + 0.3)
+        }
+        onPlayClip={handlePlayClip}
+        playClipSnippet={playClipSnippet}
+        playerIsPlaying={playerIsPlaying}
+        playingNow={playingNow}
+        playerSpeed={playerSpeed}
+        isLoadingInsights={loadedSegmentKey !== segmentKey}
+        orderedCharacters={orderedCharacters}
+        mutePlayer={mutePlayer}
+        unMutePlayer={unMutePlayer}
+        shadowMode={shadowMode}
+        setShadowMode={setShadowMode}
+        setAutoplay={setAutoplay}
+        onSegmentActionChange={registerSegmentAction}
+      />
     </View>
   );
 };
@@ -515,10 +516,6 @@ const styles = StyleSheet.create({
   shortcutKey: {
     color: "#b5f5db",
     fontWeight: "700",
-  },
-  shadowContainer: {
-    flex: 1,
-    minHeight: 0,
   },
 });
 
