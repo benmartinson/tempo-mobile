@@ -26,9 +26,10 @@ import VideoInsights from "./VideoInsights";
 import ProfileModal from "../ProfileModal";
 import { isWebScreenWidth } from "../../helpers/helpers";
 import { useVideoPractice } from "./WordExamples";
+import { VideoChatModal, VideoChatIcon } from "./VideoChatModal";
 
-// Reserve all three buttons and their gaps even when Previous results is hidden.
-const WEB_SETTINGS_SPACE = 3 * (36 + 12);
+// Keep the title centered even when Previous results is hidden.
+const WEB_SETTINGS_SPACE = 4 * (36 + 12);
 
 // Keep the bar in the tab order and use its full height as the hover target.
 const videoNavigationCss = `
@@ -54,7 +55,8 @@ const videoNavigationCss = `
 
 const NavTabBanner: React.FC = () => {
   const { width: windowWidth } = useWindowDimensions();
-  const width = useVideoPractice()?.width ?? windowWidth;
+  const practice = useVideoPractice();
+  const width = practice?.width ?? windowWidth;
   const dispatch = useDispatch();
   const supabase = useSupabaseWithClerk();
   const { userId, isSignedIn } = useAuth();
@@ -64,6 +66,7 @@ const NavTabBanner: React.FC = () => {
   const video = allVideos.find((v) => v.video_id === currentVideo?.videoId);
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [profileVisible, setProfileVisible] = useState(false);
+  const [chatVisible, setChatVisible] = useState(false);
   const insightsDropdownWidth = Math.min(Math.max(width - 32, 0), 800);
   const insightsDropdownLeft = (width - insightsDropdownWidth) / 2;
 
@@ -168,9 +171,22 @@ const NavTabBanner: React.FC = () => {
           </TouchableOpacity>
         </View>
 
-        {isWebScreen && (
-          <View nativeID="video-nav-settings" style={styles.webSettings} />
-        )}
+        <View style={[styles.actions, isWebScreen && styles.webSettings]}>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Chat about this video with ChatGPT"
+            style={styles.chatButton}
+            onPress={() => {
+              setInsightsOpen(false);
+              practice?.primaryPlayer.current?.pause();
+              practice?.examplePlayer.current?.pause();
+              setChatVisible(true);
+            }}
+          >
+            <VideoChatIcon />
+          </TouchableOpacity>
+          {isWebScreen && <View nativeID="video-nav-settings" />}
+        </View>
         <TouchableOpacity
           accessibilityRole="button"
           accessibilityLabel={isSignedIn ? "Profile" : "Sign in"}
@@ -191,6 +207,16 @@ const NavTabBanner: React.FC = () => {
           onClose={() => setProfileVisible(false)}
         />
       </View>
+      {chatVisible && (
+        <VideoChatModal
+          key={`${currentVideo.recordId}:${currentVideo.videoViewId}:${userId}`}
+          video={currentVideo}
+          videoTitle={video?.title}
+          supabase={supabase}
+          userId={userId}
+          onClose={() => setChatVisible(false)}
+        />
+      )}
       {insightsOpen && (
         <>
           <TouchableWithoutFeedback onPress={() => setInsightsOpen(false)}>
@@ -246,21 +272,32 @@ const styles = StyleSheet.create({
   },
   centerArea: {
     flex: 1,
+    minWidth: 0,
     alignItems: "center",
     marginTop: Dimensions.get("window").height > 850 ? 12 : 0,
   },
   webCenterArea: {
     marginTop: 0,
-    minWidth: 0,
   },
   fullWidthCenterArea: {
     marginLeft: WEB_SETTINGS_SPACE,
   },
+  actions: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: 12,
+    paddingRight: 12,
+    zIndex: 1,
+  },
   webSettings: {
     width: WEB_SETTINGS_SPACE,
-    paddingRight: 12,
-    alignItems: "flex-end",
-    zIndex: 1,
+  },
+  chatButton: {
+    width: 36,
+    height: 36,
+    alignItems: "center",
+    justifyContent: "center",
   },
   tabSelector: {
     flexDirection: "row",

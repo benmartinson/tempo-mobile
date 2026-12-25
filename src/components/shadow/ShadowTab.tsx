@@ -38,7 +38,7 @@ import {
 } from "../../helpers/streaming_helpers";
 import { AccuracyResult } from "../../types";
 import SettingsModal from "./SettingsModal";
-import CountdownTimer from "./CountdownTimer";
+import CountdownTimer, { PRACTICE_WARNING_SECONDS } from "./CountdownTimer";
 import {
   capitalize,
   computeSubSegments,
@@ -46,6 +46,12 @@ import {
   isWebScreenWidth,
 } from "../../helpers/helpers";
 import ShadowResults from "./ShadowResults";
+import {
+  RecallButton,
+  RecallPrompt,
+  type Recall,
+  useRecallRecording,
+} from "./SegmentRecall";
 import TooltipModal from "../common/TooltipModal";
 import NavSwitcher from "../common/NavSwitcher";
 import { useNavigation } from "@react-navigation/native";
@@ -238,7 +244,10 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
   const [accuracyResult, setAccuracyResult] = useState<AccuracyResult | null>(
     null,
   );
-  const showingResult = !isProcessing && !!accuracyResult;
+  // Keep the original result and player position intact throughout a recall attempt.
+  const [recall, setRecall] = useState<Recall | null>(null);
+  const recallTarget = currentVideo?.sentences[currentSentenceIndex - 3];
+  const showingResult = !!accuracyResult;
   useEffect(() => {
     if (showingResult && playingNow) pausePlayer();
   }, [showingResult, playingNow, pausePlayer]);
@@ -386,6 +395,7 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
 
   useEffect(() => {
     Keyboard.dismiss();
+    setRecall(null);
     setAccuracyResult(null);
     setPreviousResults(null);
     if (hasPlayedSentence) {
@@ -400,7 +410,7 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
         clearTimeout(recordingExtensionRef.current);
       }
     };
-  }, [currentSentenceIndex]);
+  }, [currentVideo?.recordId, currentSentenceIndex]);
 
   // Recording is kept locally only — no remote upload
 
@@ -460,19 +470,31 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
         const spokenWords = transcriptionResult.transcript
           .split(/\s+/)
           .filter(Boolean);
-        const accuracy = calculateAccuracyFromWords(spokenWords);
-
-        if (!isVoiceMode) {
-          setAccuracyResult(accuracy);
+        if (recall) {
+          const accuracy = calculateAccuracy(
+            spokenWords,
+            recall.target.words.map((word) => word.word),
+            recall.properNouns,
+          );
+          setRecall((active) =>
+            active === recall
+              ? { ...active, result: { accuracy, audioUri: safeUri } }
+              : active,
+          );
         } else {
-          setPreviousResults({
-            ...accuracy,
-            recordingId: null,
-          });
-          await playCachedResponse(accuracy);
+          const accuracy = calculateAccuracyFromWords(spokenWords);
+          if (!isVoiceMode) {
+            setAccuracyResult(accuracy);
+          } else {
+            setPreviousResults({
+              ...accuracy,
+              recordingId: null,
+            });
+            await playCachedResponse(accuracy);
+          }
+          setAudioUri(safeUri);
+          saveShadowResult(spokenWords);
         }
-        setAudioUri(safeUri);
-        saveShadowResult(spokenWords);
 
         // Backend deducted credits — update local count
         dispatch(
@@ -491,6 +513,7 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
     },
     [
       calculateAccuracyFromWords,
+      recall,
       saveShadowResult,
       userCredits,
       userId,
@@ -525,6 +548,12 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
     onRecordingComplete: handleRecordingComplete,
     onError: (message) => setError(message),
   });
+  const recallRecorder = useRecallRecording(
+    !!recall,
+    startRecording,
+    stopRecording,
+    setError,
+  );
 
   const handleGrantPermissionPress = useCallback(async () => {
     if (Platform.OS !== "web") {
@@ -772,6 +801,7 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
   useEffect(() => {
     if (
       isRecording &&
+      !recall &&
       isVoiceMode &&
       !playedEndWarningRef.current &&
       currentSentenceObject?.end &&
@@ -784,6 +814,7 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
   }, [
     time,
     isRecording,
+    recall,
     isVoiceMode,
     currentSentenceObject?.end,
     sentenceEnded,
@@ -798,6 +829,7 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
   useEffect(() => {
     if (
       passedSilenceThreshold &&
+      !recall &&
       isVoiceMode &&
       voiceInitiatedRecordRef.current
     ) {
@@ -831,6 +863,7 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
   };
 
   const handleShadowNextSentence = () => {
+    setRecall(null);
     setPreviousResults(null);
     setAccuracyResult(null);
     setUserAnswer("");
@@ -1022,6 +1055,11 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
 
   const handleRetry = () => {
     stopRecordingPlayback();
+    if (recall) {
+      setRecall({ ...recall, result: undefined });
+      setError(null);
+      return;
+    }
     const prevResult = accuracyResult;
     if (prevResult) {
       setPreviousResults({
@@ -1164,7 +1202,7 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
     />
   );
   const sentenceNavElement =
-    isRecordingMode || isRecording || isProcessing ? null : (
+    recall || isRecordingMode || isRecording || isProcessing ? null : (
       <NavSwitcher
         onPrev={() => handleShadowPreviousSentence()}
         onNext={handleShadowNextSentence}
@@ -1213,7 +1251,7 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
         onStartRecording={handleActualStartRecording}
         onStopRecording={handleSubmitRecording}
         indicatorOnly={!isVoiceMode}
-        bufferDuration={3}
+        bufferDuration={PRACTICE_WARNING_SECONDS}
         onTrash={handleRecordingTrashPress}
         maxRecordingDuration={getSegmentDuration(
           currentSentenceObject.start,
@@ -1228,19 +1266,48 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
       <ActivityIndicator size="large" color="#5559b9" />
       <Text style={styles.processingText}>Analyzing...</Text>
     </View>
+  ) : recall && !recall.result ? (
+    <RecallPrompt
+      recall={recall}
+      recorder={recallRecorder}
+      onStart={() => {
+        if (!isSignedIn) return setShowSignInModal(true);
+        if (userCredits <= 0) return setShowNoCreditsModal(true);
+        void recallRecorder.start();
+      }}
+      onBack={() => {
+        setRecall(null);
+        setError(null);
+      }}
+    />
   ) : (
     accuracyResult && (
       <>
         <ShadowResults
-          accuracyResult={accuracyResult}
+          accuracyResult={recall?.result?.accuracy ?? accuracyResult}
           handleNextSentence={handleShadowNextSentence}
           handleRetry={handleRetry}
-          properNouns={orderedCharacters}
+          properNouns={recall?.properNouns ?? orderedCharacters}
           variant={isWebScreen ? "webPanel" : "default"}
-          audioUri={audioUri}
+          audioUri={recall?.result?.audioUri ?? audioUri}
           onPlaybackStateChange={setIsPlayingRecording}
           onPlaybackError={setError}
         />
+        {!recall && supabase && userId && recallTarget?.words.length > 0 && (
+          <RecallButton
+            key={`${userId}:${currentVideo.recordId}:${recallTarget.index}`}
+            supabase={supabase}
+            userId={userId}
+            recordId={currentVideo.recordId}
+            target={recallTarget}
+            translationLanguage={userSettings.translationLanguage ?? "en"}
+            onReady={(exercise) => {
+              void stopRecordingPlayback();
+              setError(null);
+              setRecall(exercise);
+            }}
+          />
+        )}
         {nextSentenceCountdown > 0 && (
           <View style={styles.nextSentenceCountdownRefContainer}>
             <Text style={styles.nextSentenceCountdownRefText}>

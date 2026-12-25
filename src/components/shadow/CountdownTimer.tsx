@@ -12,6 +12,7 @@ import { useDraggableWebPanelWidth } from "../common/DraggableWebPanel";
 
 type RecordingPhase = "countdown" | "recording" | "buffer" | "complete";
 
+export const PRACTICE_WARNING_SECONDS = 3;
 const WEB_PANEL_WIDE_HEADER_BREAKPOINT = 1000;
 
 interface CountdownTimerProps {
@@ -34,50 +35,15 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
   maxRecordingDuration = 60,
 }) => {
   const [phase, setPhase] = useState<RecordingPhase>("countdown");
-  const webPanelWidth = useDraggableWebPanelWidth();
   const [countdown, setCountdown] = useState<number>(countdownDuration);
   const [bufferCountdown, setBufferCountdown] =
     useState<number>(bufferDuration);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const pulseAnim = useRef(new Animated.Value(1)).current;
   const hasStartedRecording = useRef(false);
   const hasStoppedRecording = useRef(false);
   const remainingSeconds = maxRecordingDuration - elapsedSeconds;
-  const showTimeWarning = phase === "buffer";
-  const warningSeconds = Math.max(0, Math.ceil(bufferCountdown));
-  const shouldFillNarrowWebPanel =
-    webPanelWidth !== null && webPanelWidth < 450;
-  const shouldUseCompactWideWebPanel =
-    indicatorOnly ||
-    (webPanelWidth !== null &&
-      webPanelWidth >= WEB_PANEL_WIDE_HEADER_BREAKPOINT);
-  const shouldShowActions =
-    !indicatorOnly && (!!onTrash || !shouldUseCompactWideWebPanel);
-
-  // Pulse animation for recording indicator
-  useEffect(() => {
-    if (phase === "recording" || phase === "buffer") {
-      const pulse = Animated.loop(
-        Animated.sequence([
-          Animated.timing(pulseAnim, {
-            toValue: 1.2,
-            duration: 500,
-            useNativeDriver: true,
-          }),
-          Animated.timing(pulseAnim, {
-            toValue: 1,
-            duration: 500,
-            useNativeDriver: true,
-          }),
-        ]),
-      );
-      pulse.start();
-      return () => pulse.stop();
-    }
-  }, [phase, pulseAnim]);
-
   // When the recording duration runs out, drop into the buffer phase so the
-  // user gets the visible 5s warning before we actually submit.
+  // user gets a visible warning before we submit.
   useEffect(() => {
     if (remainingSeconds <= 0 && phase === "recording") {
       setPhase("buffer");
@@ -139,6 +105,64 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
   }, [bufferCountdown, phase]);
 
   return (
+    <RecordingIndicator
+      active={phase === "recording" || phase === "buffer"}
+      warningSeconds={phase === "buffer" ? Math.ceil(bufferCountdown) : 0}
+      indicatorOnly={indicatorOnly}
+      onStopRecording={onStopRecording}
+      onTrash={onTrash}
+    />
+  );
+};
+
+// Recall owns its recording deadline and only needs the shared visual indicator.
+export function RecordingIndicator({
+  active = true,
+  warningSeconds = 0,
+  indicatorOnly = true,
+  onStopRecording,
+  onTrash,
+}: {
+  active?: boolean;
+  warningSeconds?: number;
+  indicatorOnly?: boolean;
+  onStopRecording?: () => void;
+  onTrash?: () => void;
+}) {
+  const webPanelWidth = useDraggableWebPanelWidth();
+  const pulseAnim = useRef(new Animated.Value(1)).current;
+  const shouldFillNarrowWebPanel =
+    webPanelWidth !== null && webPanelWidth < 450;
+  const shouldUseCompactWideWebPanel =
+    indicatorOnly ||
+    (webPanelWidth !== null &&
+      webPanelWidth >= WEB_PANEL_WIDE_HEADER_BREAKPOINT);
+  const shouldShowActions =
+    !indicatorOnly && (!!onTrash || !shouldUseCompactWideWebPanel);
+
+  // Pulse animation for recording indicator
+  useEffect(() => {
+    if (active) {
+      const pulse = Animated.loop(
+        Animated.sequence([
+          Animated.timing(pulseAnim, {
+            toValue: 1.2,
+            duration: 500,
+            useNativeDriver: true,
+          }),
+          Animated.timing(pulseAnim, {
+            toValue: 1,
+            duration: 500,
+            useNativeDriver: true,
+          }),
+        ]),
+      );
+      pulse.start();
+      return () => pulse.stop();
+    }
+  }, [active, pulseAnim]);
+
+  return (
     <View
       style={[
         styles.container,
@@ -174,7 +198,7 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
           >
             Recording
           </Text>
-          {showTimeWarning && warningSeconds > 0 && (
+          {warningSeconds > 0 && (
             <Animated.View
               style={[
                 styles.timeWarningBadge,
@@ -218,7 +242,7 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
       </View>
     </View>
   );
-};
+}
 
 const styles = StyleSheet.create({
   container: {

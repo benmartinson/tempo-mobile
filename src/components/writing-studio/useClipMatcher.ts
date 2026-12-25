@@ -391,11 +391,13 @@ export const useClipMatcher = ({
   const playMatch = useCallback(
     (match: TranscriptPhraseMatch) => {
       setSelectedMatch(match);
+      setPlayerIsPlaying(false);
       setPlayerTime(match.start);
       setPlayerRefreshKey((key) => key + 1);
-      queueMatchPlayback(match, [350]);
+      // Word examples autoplay on mount. A delayed second play would undo a quick pause.
+      if (!wordSource) queueMatchPlayback(match, [350]);
     },
-    [queueMatchPlayback],
+    [queueMatchPlayback, wordSource],
   );
 
   const replaySelectedMatch = useCallback(

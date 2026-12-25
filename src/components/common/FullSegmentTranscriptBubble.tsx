@@ -63,6 +63,15 @@ interface FullSegmentTranscriptBubbleProps {
 const LINE_HEIGHT = 28;
 const VISIBLE_LINES = 3;
 const VISIBLE_HEIGHT = LINE_HEIGHT * VISIBLE_LINES;
+
+// Prevent mouse focus before the outline paints, while keeping Tab focus visible.
+const practiceWordWebProps = {
+  role: "button" as const,
+  onMouseDown: (event: React.MouseEvent) => {
+    if (event.button === 0) event.preventDefault();
+  },
+};
+
 const normalizeRelayToken = (value: string): string =>
   value
     .normalize("NFD")
@@ -459,6 +468,7 @@ const FullSegmentTranscriptBubble: React.FC<
                 <View style={styles.paragraphBreak} />
               )}
               <Pressable
+                {...(practice && Platform.OS === "web" && practiceWordWebProps)}
                 onLayout={(e) => handleWordLayout(index, e)}
                 onPress={() => {
                   const hasBrowserSelection =

@@ -80,6 +80,20 @@ For local web development, open `http://localhost:8081`. The app sends recording
 
 For native development, set `devBaseUrl` in `app.config.js` to the computer's LAN address on port 8000. Production builds use `productionBaseUrl` (App Runner).
 
+### Deploy the production backend
+
+Start Docker Desktop and use an AWS CLI profile with access to Tempo's ECR repository and App Runner service in `us-west-2`. From the project root, preview the target with `./deploy-backend.sh --dry-run`. This preview runs offline.
+
+To deploy, run:
+
+```bash
+./deploy-backend.sh
+```
+
+The script builds the local API files, including uncommitted edits, pushes `tempo-app:latest` to ECR, and starts a manual deployment of `tempo-app-service`. It waits up to 20 minutes for that operation and prints the production health response on success. If monitoring is interrupted, check the printed operation ID in App Runner before deploying again.
+
+The build includes the API's Python modules, requirements and Apple certificates. Update `.dockerignore` when adding new runtime assets or subdirectories. Production environment variables stay in App Runner.
+
 ### All Accounts and costs
 
 1. OpenAI API ($0.001/request) - for word translations and segment insights

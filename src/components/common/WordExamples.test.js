@@ -5,12 +5,15 @@ import { fetchVocabTranslation, searchTranscriptWord } from "../../requests";
 import { wordExcerpt } from "../writing-studio/wordExcerpt";
 import { PracticeSurface } from "../shadow/PracticeSurface";
 import MemorizeContent from "../shadow/MemorizeContent";
+import { bindSegmentShortcuts } from "../shadow/segmentShortcuts";
 import { useVideoPractice, VideoPracticeLayout } from "./WordExamples";
 
 let mockWidth = 1280;
 let mockHeight = 800;
 const playWordSnippet = jest.fn();
 const mockPauseExample = jest.fn();
+const mockSeekExample = jest.fn();
+let mockReportPlaying;
 const mockState = {
   userSettings: {},
   allChannels: [],
@@ -63,9 +66,20 @@ jest.mock("./WordModal", () => () => {
 });
 jest.mock("./YouTubePlayer", () => {
   const { useImperativeHandle } = require("react");
-  return ({ videoId, ref }) => {
-    useImperativeHandle(ref, () => ({ pause: mockPauseExample }));
-    return <div data-video={videoId}>{videoId}</div>;
+  return ({ videoId, ref, onPlayingStateChange, onPress }) => {
+    mockReportPlaying = onPlayingStateChange;
+    useImperativeHandle(ref, () => ({
+      pause: mockPauseExample,
+      seekAndPlay: mockSeekExample,
+      setClip: jest.fn(),
+      setSpeed: jest.fn(),
+      togglePlayback: jest.fn(),
+    }));
+    return (
+      <button data-video={videoId} onClick={onPress}>
+        {videoId}
+      </button>
+    );
   };
 });
 jest.mock("react-native", () => {
@@ -311,6 +325,65 @@ test.each([
     expect(host.textContent).toContain("Translation in ContextWorld");
   },
 );
+
+test("clicks pause and replay the example while Space and Return stay with the original", async () => {
+  searchTranscriptWord.mockResolvedValue([
+    {
+      videoId: "example",
+      segmentId: 1,
+      start: 12,
+      end: 15,
+      segmentWords: ["mundo"],
+    },
+    {
+      videoId: "next",
+      segmentId: 2,
+      start: 25,
+      end: 29,
+      segmentWords: ["mundo"],
+    },
+  ]);
+  fetchVocabTranslation.mockResolvedValue({
+    translation: "world",
+    alternateMeanings: [],
+  });
+  await click("mundo");
+  host.id = "video-practice";
+  document.body.appendChild(host);
+  const main = jest.fn();
+  const unbind = bindSegmentShortcuts(document, main);
+  jest.useFakeTimers();
+  try {
+    await click("Next clip");
+    const example = host.querySelector('[data-video="next"]');
+    act(() => mockReportPlaying(true));
+    example.focus();
+    act(() => {
+      example.dispatchEvent(
+        new MouseEvent("click", { detail: 1, bubbles: true }),
+      );
+      jest.advanceTimersByTime(500);
+    });
+    expect(mockPauseExample).toHaveBeenCalledTimes(1);
+    expect(mockSeekExample).not.toHaveBeenCalled();
+    act(() => mockReportPlaying(false));
+    await click("next");
+    expect(mockSeekExample).toHaveBeenCalledWith(25);
+    expect(main).not.toHaveBeenCalled();
+    for (const key of [" ", "Enter"]) {
+      document.activeElement.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    }
+    expect(main.mock.calls).toEqual([["toggle"], ["slow"]]);
+    expect(mockSeekExample).toHaveBeenCalledTimes(1);
+    expect(mockPauseExample).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.useRealTimers();
+    unbind();
+    host.remove();
+  }
+});
 
 test("both players resize together with the close button after the scroll area", async () => {
   const original = host.querySelector('[data-video="original"]');

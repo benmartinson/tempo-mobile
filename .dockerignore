@@ -1,0 +1,11 @@
+# The root Dockerfile only packages the FastAPI service.
+*
+!Dockerfile
+!src
+src/*
+!src/api
+src/api/*
+!src/api/*.py
+!src/api/requirements.txt
+!src/api/apple_certs
+src/api/test_*.py

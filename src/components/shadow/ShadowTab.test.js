@@ -2,21 +2,33 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { sendAudioForTranscription } from "../../helpers/streaming_helpers";
+import { fetchRecallTranslation } from "../../requests";
 import ShadowTab from "./ShadowTab";
 
 let mockWidth;
+let mockSupabase = null;
+let mockRecordingUri = "recording";
+const mockStartRecording = jest.fn();
 const mockState = {
   currentVideo: {
+    recordId: "72",
     currentSentence: 0,
-    sentences: ["hola", "mundo"].map((text) => ({
-      text,
-      start: 0,
-      end: 2,
-      words: [{ word: text, start: 0, end: 2 }],
-    })),
+    sentences: ["Hola mundo", "dos", "tres", "cuatro", "cinco"].map(
+      (text, index) => ({
+        index,
+        text,
+        start: 0,
+        end: 2,
+        words: text.split(" ").map((word) => ({ word, start: 0, end: 2 })),
+      }),
+    ),
     focusSentences: [],
   },
-  userSettings: { playbackSpeed: 1 },
+  userSettings: {
+    playbackSpeed: 1,
+    targetLanguage: "es",
+    translationLanguage: "fr",
+  },
   userCredits: 10,
 };
 
@@ -24,12 +36,33 @@ jest.mock("react-native", () => {
   const flatten = (style) => Object.assign({}, ...[style].flat());
   return {
     Platform: { OS: "web" },
+    Animated: {
+      View: ({ children }) => <div>{children}</div>,
+      Value: class {},
+      loop: () => ({ start() {}, stop() {} }),
+      sequence: () => {},
+      timing: () => {},
+    },
     StyleSheet: { create: (styles) => styles },
     AppState: { addEventListener: () => ({ remove() {} }) },
     Keyboard: { dismiss() {} },
     useWindowDimensions: () => ({ width: mockWidth }),
     View: ({ children, style }) => <div style={flatten(style)}>{children}</div>,
-    Text: "span",
+    TouchableOpacity: ({ children, onPress, disabled, accessibilityLabel }) => (
+      <button
+        aria-label={accessibilityLabel}
+        disabled={disabled}
+        onClick={onPress}
+      >
+        {children}
+      </button>
+    ),
+    Pressable: ({ children, onPress }) => (
+      <button data-word onClick={onPress}>
+        {children}
+      </button>
+    ),
+    Text: ({ children }) => <span>{children}</span>,
     ActivityIndicator: () => null,
     ImageBackground: ({ children, imageStyle }) => (
       <div data-background style={flatten(imageStyle)}>
@@ -49,12 +82,13 @@ jest.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ addListener() {}, isFocused: () => true }),
 }));
 jest.mock("@clerk/clerk-expo", () => ({
-  useAuth: () => ({ isSignedIn: true }),
+  useAuth: () => ({ isSignedIn: true, userId: "learner" }),
 }));
 jest.mock("../../../utils/supabase", () => ({
-  useSupabaseWithClerk: () => null,
+  useSupabaseWithClerk: () => mockSupabase,
 }));
-jest.mock("../../requests", () => ({}));
+jest.mock("../../requests", () => ({ fetchRecallTranslation: jest.fn() }));
+jest.mock("../common/WordModal", () => () => null);
 jest.mock("../../helpers/streaming_helpers", () => ({
   stopAudio: jest.fn(),
   sendAudioForTranscription: jest.fn(),
@@ -62,7 +96,12 @@ jest.mock("../../helpers/streaming_helpers", () => ({
 jest.mock("../../hooks/useRecording", () => ({
   useRecording: ({ onRecordingComplete }) => ({
     hasPermission: true,
-    stopRecording: (discard) => !discard && onRecordingComplete("recording"),
+    startRecording: mockStartRecording,
+    stopRecording: async (discard) => {
+      if (discard) return null;
+      onRecordingComplete(mockRecordingUri);
+      return mockRecordingUri;
+    },
   }),
 }));
 jest.mock("../../hooks/useVoiceCommand", () => ({
@@ -79,11 +118,19 @@ jest.mock("@expo/vector-icons/MaterialIcons", () => () => null);
 jest.mock("@expo/vector-icons/Feather", () => () => null);
 jest.mock("./SelectVideoPrompt", () => () => null);
 jest.mock("./SettingsModal", () => () => null);
-jest.mock("./CountdownTimer", () => ({ onStopRecording }) => (
-  <button data-stop onClick={onStopRecording}>
-    Stop
-  </button>
-));
+jest.mock("@expo/vector-icons/FontAwesome", () => () => null);
+jest.mock("../common/DraggableWebPanel", () => ({
+  useDraggableWebPanelWidth: () => null,
+}));
+jest.mock("./CountdownTimer", () => ({
+  ...jest.requireActual("./CountdownTimer"),
+  __esModule: true,
+  default: ({ onStopRecording }) => (
+    <button data-stop onClick={onStopRecording}>
+      Stop
+    </button>
+  ),
+}));
 jest.mock("./VoiceCommands", () => () => null);
 jest.mock("./ShadowSettingsButtons", () => () => null);
 jest.mock(
@@ -116,11 +163,21 @@ jest.mock("../common/NavSwitcher", () => ({ onNext }) => (
     Next
   </button>
 ));
-jest.mock("./ShadowResults", () => ({ handleRetry }) => (
-  <button data-retry onClick={handleRetry}>
-    Retry
-  </button>
-));
+jest.mock(
+  "./ShadowResults",
+  () =>
+    ({ accuracyResult, audioUri, handleRetry, handleNextSentence }) => (
+      <div data-audio={audioUri} data-score={accuracyResult.percentage}>
+        {accuracyResult.details.map((item) => item.targetWord).join(" ")}
+        <button data-retry onClick={handleRetry}>
+          Retry
+        </button>
+        <button data-advance onClick={handleNextSentence}>
+          Next Segment
+        </button>
+      </div>
+    ),
+);
 
 test.each([
   [1280, "retry"],
@@ -199,3 +256,208 @@ test.each([
     }
   },
 );
+
+describe("recalling a previously shadowed segment", () => {
+  let host, root, shadow, names, next, replay;
+  const label = "Test Recall of Previous Segment";
+  const translation = "Bonjour le monde.";
+  const click = (selector) =>
+    act(async () => host.querySelector(selector).click());
+  const press = (text) =>
+    act(async () =>
+      Array.from(host.querySelectorAll("button"))
+        .find((button) => button.textContent === text)
+        .click(),
+    );
+  const advance = (ms) =>
+    act(async () => {
+      jest.advanceTimersByTime(ms);
+    });
+  const query = () => ({
+    select: jest.fn().mockReturnThis(),
+    eq: jest.fn().mockReturnThis(),
+    maybeSingle: jest.fn().mockResolvedValue({ data: null }),
+    upsert: jest.fn().mockResolvedValue({ error: null }),
+  });
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    global.IS_REACT_ACT_ENVIRONMENT = true;
+    mockWidth = 1280;
+    mockState.currentVideo.currentSentence = 3;
+    shadow = query();
+    names = query();
+    mockSupabase = {
+      from: jest.fn(
+        (table) =>
+          ({ user_shadow_result: shadow, sentence_insights: names })[table],
+      ),
+    };
+    mockStartRecording.mockResolvedValue(true);
+    fetchRecallTranslation.mockResolvedValue(translation);
+    sendAudioForTranscription.mockResolvedValueOnce({ transcript: "cuatro" });
+    next = jest.fn(() => mockState.currentVideo.currentSentence++);
+    replay = jest.fn();
+    host = document.createElement("div");
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    jest.useRealTimers();
+    mockState.currentVideo.currentSentence = 0;
+    mockSupabase = null;
+    mockRecordingUri = "recording";
+    delete global.IS_REACT_ACT_ENVIRONMENT;
+  });
+
+  const scoreOriginal = async (eligible) => {
+    await act(async () =>
+      root.render(
+        <ShadowTab
+          videoPlayer={<div data-player />}
+          setAutoplay={jest.fn()}
+          onSegmentActionChange={jest.fn()}
+          handleNextSentence={next}
+          setPlayerSpeed={jest.fn()}
+          pausePlayer={jest.fn()}
+          mutePlayer={jest.fn()}
+          unMutePlayer={jest.fn()}
+          playSentence={replay}
+          shadowMode="shadow"
+          orderedCharacters={[]}
+          time={0}
+        />,
+      ),
+    );
+    expect(host.textContent).not.toContain(label);
+    shadow.eq.mockClear();
+    shadow.maybeSingle.mockResolvedValueOnce({
+      data: eligible ? { sentence: 0 } : null,
+    });
+    await click("[data-mic]");
+    await click("[data-stop]");
+    expect(host.querySelector('[data-audio="recording"]').dataset.score).toBe(
+      "100",
+    );
+    expect(fetchRecallTranslation).not.toHaveBeenCalled();
+    mockRecordingUri = "recall";
+  };
+
+  test("no recall before the fourth segment or without a matching result", async () => {
+    mockState.currentVideo.currentSentence = 2;
+    sendAudioForTranscription
+      .mockReset()
+      .mockResolvedValueOnce({ transcript: "tres" });
+    await scoreOriginal(false);
+    expect(shadow.eq).not.toHaveBeenCalled();
+    expect(host.textContent).not.toContain(label);
+  });
+
+  test("checks the current learner, video and exact earlier index", async () => {
+    await scoreOriginal(false);
+    expect(shadow.eq.mock.calls).toEqual([
+      ["user_id", "learner"],
+      ["video_id", 72],
+      ["sentence", 0],
+    ]);
+    expect(host.textContent).not.toContain(label);
+  });
+
+  test("recall reveals words, auto-submits at 45 seconds, retries and advances from the original", async () => {
+    await scoreOriginal(true);
+    await press(label);
+    expect(fetchRecallTranslation).toHaveBeenCalledWith(
+      "Hola mundo",
+      "fr",
+      expect.anything(),
+    );
+    expect(names.eq).toHaveBeenCalledWith("sentence_index", 0);
+    expect(host.textContent).toContain(translation);
+    expect(host.textContent).not.toContain("45");
+    expect(host.querySelector("[data-next]")).toBeNull();
+    expect(
+      host.querySelector("[data-player]").parentElement.style.display,
+    ).toBe("none");
+    expect(host.querySelectorAll("[data-word] div")).toHaveLength(2);
+    await click("[data-mic]");
+    expect(host.textContent).toContain("Recording");
+    expect(host.querySelector('[aria-label="Back to results"]')).toBeNull();
+    expect(host.textContent).not.toMatch(/\d+s/);
+    await click("[data-word]");
+    expect(host.querySelectorAll("[data-word] div")).toHaveLength(1);
+    expect(mockStartRecording).toHaveBeenCalledTimes(1);
+    sendAudioForTranscription.mockResolvedValueOnce({
+      transcript: "hola mundo",
+    });
+    await advance(41999);
+    expect(host.textContent).not.toMatch(/\d+s/);
+    await advance(1);
+    expect(host.textContent).toContain("Recording3s");
+    await advance(1000);
+    expect(host.textContent).toContain("Recording2s");
+    await advance(1000);
+    expect(host.textContent).toContain("Recording1s");
+    await advance(999);
+    expect(sendAudioForTranscription).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(host.querySelector('[data-audio="recall"]').dataset.score).toBe(
+      "100",
+    );
+    expect(host.textContent).not.toContain(label);
+    await click("[data-retry]");
+    expect(host.textContent).toContain(translation);
+    expect(host.querySelectorAll("[data-word] div")).toHaveLength(2);
+    expect(fetchRecallTranslation).toHaveBeenCalledTimes(1);
+    await click("[data-mic]");
+    await click("[data-discard]");
+    await advance(45000);
+    expect(sendAudioForTranscription).toHaveBeenCalledTimes(2);
+    sendAudioForTranscription.mockResolvedValueOnce({ transcript: "hola" });
+    await click("[data-mic]");
+    await click("[data-mic]");
+    await advance(45000);
+    expect(host.querySelector('[data-audio="recall"]').dataset.score).toBe(
+      "50",
+    );
+    expect(sendAudioForTranscription).toHaveBeenCalledTimes(3);
+    expect(shadow.upsert).toHaveBeenCalledTimes(1);
+    expect(replay).not.toHaveBeenCalled();
+    expect(mockState.currentVideo.currentSentence).toBe(3);
+    await click("[data-advance]");
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(mockState.currentVideo.currentSentence).toBe(4);
+  });
+
+  test("can retry a failed translation and return to the original recording", async () => {
+    mockWidth = 390;
+    await scoreOriginal(true);
+    fetchRecallTranslation.mockRejectedValueOnce(new Error("offline"));
+    await press(label);
+    expect(host.textContent).toContain("Couldn’t translate");
+    await press(label);
+    expect(host.textContent).not.toContain("Back to results");
+    await click('[aria-label="Back to results"]');
+    expect(
+      host.querySelector('[data-audio="recording"]').textContent,
+    ).toContain("cuatro");
+  });
+
+  test("leaving the result cancels a pending translation", async () => {
+    await scoreOriginal(true);
+    let resolve;
+    fetchRecallTranslation.mockReturnValueOnce(
+      new Promise((done) => {
+        resolve = done;
+      }),
+    );
+    await press(label);
+    const signal = fetchRecallTranslation.mock.calls[0][2];
+    await click("[data-retry]");
+    expect(signal.aborted).toBe(true);
+    await act(async () => resolve(translation));
+    expect(host.textContent).not.toContain(translation);
+    expect(host.textContent).toContain("Practice");
+  });
+});

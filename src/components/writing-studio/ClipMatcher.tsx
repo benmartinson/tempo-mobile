@@ -163,6 +163,13 @@ const ClipMatcher: React.FC<ClipMatcherProps> = (props) => {
         cm.phraseError?.startsWith("No matching clips found"))),
   );
 
+  const handlePlayerPress = () => {
+    if (!wordExamples) return cm.toggleMatchPlayback();
+    // Match the main player, including when the clip has reached its end.
+    if (cm.playerIsPlaying) cm.playerRef.current?.pause();
+    else cm.replaySelectedMatch();
+  };
+
   const chooseOpenSelectedVideo = () => {
     setOpenOptionsVisible(false);
     onOpenSelectedVideo();
@@ -328,7 +335,7 @@ const ClipMatcher: React.FC<ClipMatcherProps> = (props) => {
                   cm.setPlayerIsPlaying(playing);
                   if (playing) onExamplePlay?.();
                 }}
-                onPress={cm.toggleMatchPlayback}
+                onPress={handlePlayerPress}
                 webCropMode={wordExamples ? "responsive" : "narrow"}
               />
             </View>
