@@ -334,7 +334,9 @@ describe("recalling a previously shadowed segment", () => {
     expect(host.textContent).not.toContain(label);
     shadow.eq.mockClear();
     shadow.maybeSingle.mockResolvedValueOnce({
-      data: eligible ? { sentence: 0 } : null,
+      data: eligible
+        ? { sentence: mockState.currentVideo.currentSentence - 3 }
+        : null,
     });
     await click("[data-mic]");
     await click("[data-stop]");
@@ -365,14 +367,32 @@ describe("recalling a previously shadowed segment", () => {
     expect(host.textContent).not.toContain(label);
   });
 
+  test("uses the segments immediately around the recall target for translation", async () => {
+    mockState.currentVideo.currentSentence = 4;
+    sendAudioForTranscription
+      .mockReset()
+      .mockResolvedValueOnce({ transcript: "cinco" });
+    await scoreOriginal(true);
+    await press(label);
+    expect(fetchRecallTranslation).toHaveBeenCalledWith({
+      text: "dos",
+      previousText: "Hola mundo",
+      nextText: "tres",
+      translationLanguage: "fr",
+      signal: expect.anything(),
+    });
+  });
+
   test("recall reveals words, auto-submits at 45 seconds, retries and advances from the original", async () => {
     await scoreOriginal(true);
     await press(label);
-    expect(fetchRecallTranslation).toHaveBeenCalledWith(
-      "Hola mundo",
-      "fr",
-      expect.anything(),
-    );
+    expect(fetchRecallTranslation).toHaveBeenCalledWith({
+      text: "Hola mundo",
+      previousText: undefined,
+      nextText: "dos",
+      translationLanguage: "fr",
+      signal: expect.anything(),
+    });
     expect(names.eq).toHaveBeenCalledWith("sentence_index", 0);
     expect(host.textContent).toContain(translation);
     expect(host.textContent).not.toContain("45");
@@ -453,7 +473,7 @@ describe("recalling a previously shadowed segment", () => {
       }),
     );
     await press(label);
-    const signal = fetchRecallTranslation.mock.calls[0][2];
+    const { signal } = fetchRecallTranslation.mock.calls[0][0];
     await click("[data-retry]");
     expect(signal.aborted).toBe(true);
     await act(async () => resolve(translation));

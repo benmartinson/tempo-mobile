@@ -26,6 +26,8 @@ interface RecallButtonProps {
   userId: string;
   recordId: string;
   target: Sentence;
+  previousText?: string;
+  nextText?: string;
   translationLanguage: LanguageCode;
   onReady: (recall: Recall) => void;
 }
@@ -35,6 +37,8 @@ export function RecallButton({
   userId,
   recordId,
   target,
+  previousText,
+  nextText,
   translationLanguage,
   onReady,
 }: RecallButtonProps) {
@@ -74,11 +78,13 @@ export function RecallButton({
     setError(false);
     try {
       const [translation, names] = await Promise.all([
-        fetchRecallTranslation(
-          target.text,
+        fetchRecallTranslation({
+          text: target.text,
+          previousText,
+          nextText,
           translationLanguage,
-          controller.signal,
-        ),
+          signal: controller.signal,
+        }),
         supabase
           .from("sentence_insights")
           .select("proper_nouns")

@@ -199,14 +199,27 @@ export const fetchVideoContext = async ({
   return { videoContext, videoView };
 };
 
-export async function fetchRecallTranslation(
-  text: string,
-  translationLanguage: LanguageCode,
-  signal: AbortSignal,
-) {
+export async function fetchRecallTranslation({
+  text,
+  previousText,
+  nextText,
+  translationLanguage,
+  signal,
+}: {
+  text: string;
+  previousText?: string;
+  nextText?: string;
+  translationLanguage: LanguageCode;
+  signal: AbortSignal;
+}) {
   const response = await backendFetch("/recall-translation", {
     method: "POST",
-    body: JSON.stringify({ text, language: translationLanguage }),
+    body: JSON.stringify({
+      text,
+      language: translationLanguage,
+      previous_text: previousText?.slice(-4000),
+      next_text: nextText?.slice(0, 4000),
+    }),
     signal,
   });
   if (!response.ok) throw new Error("Recall translation unavailable");

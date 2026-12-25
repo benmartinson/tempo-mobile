@@ -1300,6 +1300,8 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
             userId={userId}
             recordId={currentVideo.recordId}
             target={recallTarget}
+            previousText={currentVideo.sentences[recallTarget.index - 1]?.text}
+            nextText={currentVideo.sentences[recallTarget.index + 1]?.text}
             translationLanguage={userSettings.translationLanguage ?? "en"}
             onReady={(exercise) => {
               void stopRecordingPlayback();

@@ -1,4 +1,5 @@
 """Exercise recall translations without sending transcript data externally."""
+import json
 import os
 import unittest
 from unittest.mock import patch
@@ -40,7 +41,30 @@ class RecallTranslationTests(unittest.TestCase):
         self.assertEqual(self.post().json(), {"translation": translation})
         messages = self.generate.call_args.kwargs["messages"]
         self.assertIn("French", messages[0]["content"])
-        self.assertEqual(messages[-1], {"role": "user", "content": self.body["text"]})
+        self.assertEqual(messages[-1]["role"], "user")
+        self.assertEqual(
+            json.loads(messages[-1]["content"]),
+            {"previous": None, "target": self.body["text"], "next": None},
+        )
+
+    def test_keeps_context_separate_from_the_recall_target(self):
+        previous = "El robot de limpieza vigila el pasillo."
+        target = ("Al detectar la contaminación de Wally se dirige hacia ellos, "
+                  "pero se queda atascado en la puerta.")
+        following = "El pequeño robot intenta liberarse."
+        self.choice.message.content = "Translated segment"
+        response = self.post(
+            text=target, language="en", previous_text=previous, next_text=following
+        )
+        self.assertEqual(response.json(), {"translation": "Translated segment"})
+        self.generate.assert_called_once()
+        args = self.generate.call_args.kwargs
+        self.assertEqual(args["model"], "gpt-4.1-mini")
+        self.assertIn("English", args["messages"][0]["content"])
+        self.assertEqual(
+            json.loads(args["messages"][-1]["content"]),
+            {"previous": previous, "target": target, "next": following},
+        )
 
     def test_translates_questions_without_answering_them(self):
         self.choice.message.content = "Where do you live?"
@@ -49,7 +73,10 @@ class RecallTranslationTests(unittest.TestCase):
         self.assertIn("English", self.generate.call_args.kwargs["messages"][0]["content"])
 
     def test_rejects_invalid_input(self):
-        for fields in ({"text": "  "}, {"text": "x" * 4001}, {"language": "invalid"}):
+        for fields in (
+            {"text": "  "}, {"text": "x" * 4001}, {"language": "invalid"},
+            {"previous_text": "x" * 4001}, {"next_text": "x" * 4001},
+        ):
             self.assertIn(self.post(**fields).status_code, (400, 422))
         self.generate.assert_not_called()
 
