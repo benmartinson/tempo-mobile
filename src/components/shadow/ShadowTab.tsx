@@ -246,7 +246,7 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
   );
   // Keep the original result and player position intact throughout a recall attempt.
   const [recall, setRecall] = useState<Recall | null>(null);
-  const recallTarget = currentVideo?.sentences[currentSentenceIndex - 3];
+  const recallSave = useRef(Promise.resolve());
   const showingResult = !!accuracyResult;
   useEffect(() => {
     if (showingResult && playingNow) pausePlayer();
@@ -1293,15 +1293,30 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
           onPlaybackStateChange={setIsPlayingRecording}
           onPlaybackError={setError}
         />
-        {!recall && supabase && userId && recallTarget?.words.length > 0 && (
+        {!recall && supabase && userId && currentSentenceIndex > 0 && (
           <RecallButton
-            key={`${userId}:${currentVideo.recordId}:${recallTarget.index}`}
+            key={`${userId}:${currentVideo.recordId}:${currentSentenceIndex}`}
             supabase={supabase}
             userId={userId}
             recordId={currentVideo.recordId}
-            target={recallTarget}
-            previousText={currentVideo.sentences[recallTarget.index - 1]?.text}
-            nextText={currentVideo.sentences[recallTarget.index + 1]?.text}
+            sentences={currentVideo.sentences}
+            currentIndex={currentSentenceIndex}
+            preferredDistance={userSettings.reviewFrequency}
+            onDistanceChange={(reviewFrequency) => {
+              dispatch(setUserSettings({ ...userSettings, reviewFrequency }));
+              // Keep consecutive edits in order even if the network is slow.
+              recallSave.current = recallSave.current
+                .then(() =>
+                  persistUserSettings({
+                    supabase,
+                    userId,
+                    settings: { reviewFrequency },
+                  }),
+                )
+                .catch((error) =>
+                  console.warn("Recall distance save failed", error),
+                );
+            }}
             translationLanguage={userSettings.translationLanguage ?? "en"}
             onReady={(exercise) => {
               void stopRecordingPlayback();

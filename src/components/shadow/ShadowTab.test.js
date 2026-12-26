@@ -2,7 +2,7 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { sendAudioForTranscription } from "../../helpers/streaming_helpers";
-import { fetchRecallTranslation } from "../../requests";
+import { fetchRecallTranslation, persistUserSettings } from "../../requests";
 import ShadowTab from "./ShadowTab";
 
 let mockWidth;
@@ -13,18 +13,31 @@ const mockState = {
   currentVideo: {
     recordId: "72",
     currentSentence: 0,
-    sentences: ["Hola mundo", "dos", "tres", "cuatro", "cinco"].map(
-      (text, index) => ({
-        index,
-        text,
-        start: 0,
-        end: 2,
-        words: text.split(" ").map((word) => ({ word, start: 0, end: 2 })),
-      }),
-    ),
+    sentences: [
+      "Hola mundo",
+      "dos",
+      "tres",
+      "cuatro",
+      "cinco",
+      "seis",
+      "siete",
+      "ocho",
+      "nueve",
+      "diez",
+      "once",
+      "doce",
+      "trece",
+    ].map((text, index) => ({
+      index,
+      text,
+      start: 0,
+      end: 2,
+      words: text.split(" ").map((word) => ({ word, start: 0, end: 2 })),
+    })),
     focusSentences: [],
   },
   userSettings: {
+    reviewFrequency: 3,
     playbackSpeed: 1,
     targetLanguage: "es",
     translationLanguage: "fr",
@@ -63,6 +76,27 @@ jest.mock("react-native", () => {
       </button>
     ),
     Text: ({ children }) => <span>{children}</span>,
+    TextInput: ({
+      ref,
+      accessibilityLabel,
+      editable,
+      inputMode,
+      value,
+      onChangeText,
+      onFocus,
+      onBlur,
+    }) => (
+      <input
+        ref={ref}
+        aria-label={accessibilityLabel}
+        disabled={!editable}
+        inputMode={inputMode}
+        value={value}
+        onChange={(event) => onChangeText(event.target.value)}
+        onFocus={onFocus}
+        onBlur={onBlur}
+      />
+    ),
     ActivityIndicator: () => null,
     ImageBackground: ({ children, imageStyle }) => (
       <div data-background style={flatten(imageStyle)}>
@@ -76,7 +110,15 @@ jest.mock("react-native", () => {
 });
 jest.mock("react-redux", () => ({
   useSelector: (select) => select(mockState),
-  useDispatch: () => jest.fn(),
+  useDispatch: () => {
+    const [, rerender] = require("react").useReducer((n) => n + 1, 0);
+    return (action) => {
+      if (action.type === "SET_USER_SETTINGS") {
+        mockState.userSettings = action.payload;
+        rerender();
+      }
+    };
+  },
 }));
 jest.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ addListener() {}, isFocused: () => true }),
@@ -87,7 +129,10 @@ jest.mock("@clerk/clerk-expo", () => ({
 jest.mock("../../../utils/supabase", () => ({
   useSupabaseWithClerk: () => mockSupabase,
 }));
-jest.mock("../../requests", () => ({ fetchRecallTranslation: jest.fn() }));
+jest.mock("../../requests", () => ({
+  fetchRecallTranslation: jest.fn(),
+  persistUserSettings: jest.fn(),
+}));
 jest.mock("../common/WordModal", () => () => null);
 jest.mock("../../helpers/streaming_helpers", () => ({
   stopAudio: jest.fn(),
@@ -259,16 +304,36 @@ test.each([
 
 describe("recalling a previously shadowed segment", () => {
   let host, root, shadow, names, next, replay;
-  const label = "Test Recall of Previous Segment";
+  const recallLabel = (distance) =>
+    `Test Recall of Previous Segment (${distance} back)`;
+  const label = recallLabel(3);
+  const distanceInput = () =>
+    host.querySelector('[aria-label="Segments back"]');
+  const typeDistance = async (text) => {
+    const input = distanceInput();
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    ).set;
+    await act(async () => {
+      setter.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  const blurDistance = () =>
+    act(async () => {
+      distanceInput().dispatchEvent(
+        new FocusEvent("focusout", { bubbles: true }),
+      );
+    });
+  const editDistance = async (text) => {
+    await typeDistance(text);
+    await blurDistance();
+  };
   const translation = "Bonjour le monde.";
   const click = (selector) =>
     act(async () => host.querySelector(selector).click());
-  const press = (text) =>
-    act(async () =>
-      Array.from(host.querySelectorAll("button"))
-        .find((button) => button.textContent === text)
-        .click(),
-    );
+  const press = (text) => click(`button[aria-label="${text}"]`);
   const advance = (ms) =>
     act(async () => {
       jest.advanceTimersByTime(ms);
@@ -276,6 +341,9 @@ describe("recalling a previously shadowed segment", () => {
   const query = () => ({
     select: jest.fn().mockReturnThis(),
     eq: jest.fn().mockReturnThis(),
+    lt: jest.fn().mockReturnThis(),
+    order: jest.fn().mockReturnThis(),
+    range: jest.fn().mockResolvedValue({ data: [] }),
     maybeSingle: jest.fn().mockResolvedValue({ data: null }),
     upsert: jest.fn().mockResolvedValue({ error: null }),
   });
@@ -286,6 +354,7 @@ describe("recalling a previously shadowed segment", () => {
     global.IS_REACT_ACT_ENVIRONMENT = true;
     mockWidth = 1280;
     mockState.currentVideo.currentSentence = 3;
+    mockState.userSettings.reviewFrequency = 3;
     shadow = query();
     names = query();
     mockSupabase = {
@@ -312,7 +381,9 @@ describe("recalling a previously shadowed segment", () => {
     delete global.IS_REACT_ACT_ENVIRONMENT;
   });
 
-  const scoreOriginal = async (eligible) => {
+  const scoreOriginal = async (
+    indices = [mockState.currentVideo.currentSentence - 3],
+  ) => {
     await act(async () =>
       root.render(
         <ShadowTab
@@ -331,12 +402,10 @@ describe("recalling a previously shadowed segment", () => {
         />,
       ),
     );
-    expect(host.textContent).not.toContain(label);
+    expect(distanceInput()).toBeNull();
     shadow.eq.mockClear();
-    shadow.maybeSingle.mockResolvedValueOnce({
-      data: eligible
-        ? { sentence: mockState.currentVideo.currentSentence - 3 }
-        : null,
+    shadow.range.mockResolvedValue({
+      data: indices.map((segment_index) => ({ segment_index })),
     });
     await click("[data-mic]");
     await click("[data-stop]");
@@ -347,24 +416,141 @@ describe("recalling a previously shadowed segment", () => {
     mockRecordingUri = "recall";
   };
 
-  test("no recall before the fourth segment or without a matching result", async () => {
-    mockState.currentVideo.currentSentence = 2;
+  test("no recall on the first segment", async () => {
+    mockState.currentVideo.currentSentence = 0;
     sendAudioForTranscription
       .mockReset()
-      .mockResolvedValueOnce({ transcript: "tres" });
-    await scoreOriginal(false);
-    expect(shadow.eq).not.toHaveBeenCalled();
-    expect(host.textContent).not.toContain(label);
+      .mockResolvedValueOnce({ transcript: "Hola mundo" });
+    await scoreOriginal([]);
+    expect(shadow.range).not.toHaveBeenCalled();
+    expect(host.textContent).not.toContain("Test Recall");
   });
 
-  test("checks the current learner, video and exact earlier index", async () => {
-    await scoreOriginal(false);
+  test("hides recall without earlier results for this learner and video", async () => {
+    await scoreOriginal([]);
     expect(shadow.eq.mock.calls).toEqual([
       ["user_id", "learner"],
       ["video_id", 72],
-      ["sentence", 0],
     ]);
-    expect(host.textContent).not.toContain(label);
+    expect(shadow.lt).toHaveBeenCalledWith("sentence", 3);
+    expect(host.textContent).not.toContain("Test Recall");
+  });
+
+  test("offers one back on the second segment", async () => {
+    mockState.currentVideo.currentSentence = 1;
+    sendAudioForTranscription
+      .mockReset()
+      .mockResolvedValueOnce({ transcript: "dos" });
+    await scoreOriginal([0]);
+    expect(distanceInput().value).toBe("1");
+    expect(distanceInput().inputMode).toBe("numeric");
+    expect(persistUserSettings).not.toHaveBeenCalled();
+  });
+
+  test("uses the restored recall distance and saves only explicit changes in order", async () => {
+    mockState.userSettings.reviewFrequency = 1;
+    await scoreOriginal([0, 1, 2]);
+    expect(distanceInput().value).toBe("1");
+    expect(persistUserSettings).not.toHaveBeenCalled();
+    let finish;
+    persistUserSettings.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await editDistance("2");
+    await editDistance("3");
+    expect(distanceInput().value).toBe("3");
+    expect(persistUserSettings).toHaveBeenCalledTimes(1);
+    expect(persistUserSettings).toHaveBeenCalledWith({
+      supabase: mockSupabase,
+      userId: "learner",
+      settings: { reviewFrequency: 2 },
+    });
+    await act(async () => finish());
+    expect(persistUserSettings).toHaveBeenLastCalledWith({
+      supabase: mockSupabase,
+      userId: "learner",
+      settings: { reviewFrequency: 3 },
+    });
+  });
+
+  test("saves a multi-digit distance once, after editing ends", async () => {
+    mockState.currentVideo.currentSentence = 12;
+    sendAudioForTranscription
+      .mockReset()
+      .mockResolvedValueOnce({ transcript: "trece" });
+    await scoreOriginal([0, 9, 11]);
+    await typeDistance("1");
+    await typeDistance("12");
+    expect(persistUserSettings).not.toHaveBeenCalled();
+    await blurDistance();
+    expect(persistUserSettings).toHaveBeenCalledTimes(1);
+    expect(persistUserSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ settings: { reviewFrequency: 12 } }),
+    );
+    expect(fetchRecallTranslation).not.toHaveBeenCalled();
+    await press(recallLabel(12));
+    expect(host.textContent).toContain("Recall · Segment 1");
+  });
+
+  test("uses the closest available distance and scores that segment", async () => {
+    await scoreOriginal([1, 2]);
+    await press(recallLabel(2));
+    expect(host.textContent).toContain("Recall · Segment 2");
+    await click("[data-mic]");
+    sendAudioForTranscription.mockResolvedValueOnce({ transcript: "dos" });
+    await click("[data-mic]");
+    expect(host.querySelector('[data-audio="recall"]').dataset.score).toBe(
+      "100",
+    );
+    await click("[data-advance]");
+    expect(mockState.currentVideo.currentSentence).toBe(4);
+  });
+
+  test("rejects unavailable distances and restores the selection when cleared", async () => {
+    await scoreOriginal([0, 2]);
+    await editDistance("0");
+    expect(host.textContent).toContain("Enter at least 1");
+    await editDistance("2");
+    expect(host.textContent).toContain("Try 1 back");
+    const start = host.querySelector(
+      'button[aria-label="Test Recall of Previous Segment"]',
+    );
+    expect(start.disabled).toBe(true);
+    await act(async () => start.click());
+    await editDistance("");
+    expect(distanceInput().value).toBe("3");
+    expect(fetchRecallTranslation).not.toHaveBeenCalled();
+    expect(persistUserSettings).not.toHaveBeenCalled();
+  });
+
+  test("directly edits the distance and keeps it when returning to results", async () => {
+    mockState.currentVideo.currentSentence = 4;
+    sendAudioForTranscription
+      .mockReset()
+      .mockResolvedValueOnce({ transcript: "cinco" });
+    await scoreOriginal([0, 1, 3]);
+    expect(distanceInput().value).toBe("3");
+    await typeDistance("");
+    await typeDistance("1");
+    expect(distanceInput().value).toBe("1");
+    expect(persistUserSettings).not.toHaveBeenCalled();
+    await blurDistance();
+    expect(persistUserSettings).toHaveBeenCalledTimes(1);
+    expect(fetchRecallTranslation).not.toHaveBeenCalled();
+    expect(shadow.range).toHaveBeenCalledTimes(1);
+    await press(recallLabel(1));
+    expect(fetchRecallTranslation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: "cuatro",
+        previousText: "tres",
+        nextText: "cinco",
+      }),
+    );
+    expect(names.eq).toHaveBeenCalledWith("sentence_index", 3);
+    await click('[aria-label="Back to results"]');
+    expect(distanceInput().value).toBe("1");
   });
 
   test("uses the segments immediately around the recall target for translation", async () => {
@@ -372,7 +558,7 @@ describe("recalling a previously shadowed segment", () => {
     sendAudioForTranscription
       .mockReset()
       .mockResolvedValueOnce({ transcript: "cinco" });
-    await scoreOriginal(true);
+    await scoreOriginal();
     await press(label);
     expect(fetchRecallTranslation).toHaveBeenCalledWith({
       text: "dos",
@@ -384,7 +570,7 @@ describe("recalling a previously shadowed segment", () => {
   });
 
   test("recall reveals words, auto-submits at 45 seconds, retries and advances from the original", async () => {
-    await scoreOriginal(true);
+    await scoreOriginal();
     await press(label);
     expect(fetchRecallTranslation).toHaveBeenCalledWith({
       text: "Hola mundo",
@@ -402,7 +588,9 @@ describe("recalling a previously shadowed segment", () => {
     ).toBe("none");
     expect(host.querySelectorAll("[data-word] div")).toHaveLength(2);
     await click("[data-mic]");
-    expect(host.textContent).toContain("Recording");
+    const recordingRow = host.querySelector("[data-mic]").parentElement;
+    expect(recordingRow.style.flexDirection).toBe("row");
+    expect(recordingRow.textContent).toContain("Recording");
     expect(host.querySelector('[aria-label="Back to results"]')).toBeNull();
     expect(host.textContent).not.toMatch(/\d+s/);
     await click("[data-word]");
@@ -425,7 +613,7 @@ describe("recalling a previously shadowed segment", () => {
     expect(host.querySelector('[data-audio="recall"]').dataset.score).toBe(
       "100",
     );
-    expect(host.textContent).not.toContain(label);
+    expect(distanceInput()).toBeNull();
     await click("[data-retry]");
     expect(host.textContent).toContain(translation);
     expect(host.querySelectorAll("[data-word] div")).toHaveLength(2);
@@ -452,7 +640,7 @@ describe("recalling a previously shadowed segment", () => {
 
   test("can retry a failed translation and return to the original recording", async () => {
     mockWidth = 390;
-    await scoreOriginal(true);
+    await scoreOriginal();
     fetchRecallTranslation.mockRejectedValueOnce(new Error("offline"));
     await press(label);
     expect(host.textContent).toContain("Couldn’t translate");
@@ -465,7 +653,7 @@ describe("recalling a previously shadowed segment", () => {
   });
 
   test("leaving the result cancels a pending translation", async () => {
-    await scoreOriginal(true);
+    await scoreOriginal();
     let resolve;
     fetchRecallTranslation.mockReturnValueOnce(
       new Promise((done) => {

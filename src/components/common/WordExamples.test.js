@@ -66,7 +66,7 @@ jest.mock("./WordModal", () => () => {
 });
 jest.mock("./YouTubePlayer", () => {
   const { useImperativeHandle } = require("react");
-  return ({ videoId, ref, onPlayingStateChange, onPress }) => {
+  return ({ videoId, ref, onPlayingStateChange, onPress, autoplay }) => {
     mockReportPlaying = onPlayingStateChange;
     useImperativeHandle(ref, () => ({
       pause: mockPauseExample,
@@ -76,7 +76,7 @@ jest.mock("./YouTubePlayer", () => {
       togglePlayback: jest.fn(),
     }));
     return (
-      <button data-video={videoId} onClick={onPress}>
+      <button data-video={videoId} data-autoplay={autoplay} onClick={onPress}>
         {videoId}
       </button>
     );
@@ -121,7 +121,11 @@ function OriginalPlayer() {
   return <div data-video="original" data-height={playerHeight} />;
 }
 
-function renderPractice({ isRecording = false, difficulty = 0 } = {}) {
+function renderPractice({
+  isRecording = false,
+  difficulty = 0,
+  vocabCache,
+} = {}) {
   const words = [
     { word: "Hola", start: 0, end: 1 },
     { word: "mundo", start: 1, end: 2 },
@@ -136,6 +140,7 @@ function renderPractice({ isRecording = false, difficulty = 0 } = {}) {
             localDifficulty={difficulty}
             isRecording={isRecording}
             playWordSnippet={playWordSnippet}
+            vocabCache={vocabCache}
             time={0}
           />
         </PracticeSurface>
@@ -214,6 +219,7 @@ test("the translation replaces the spinner inside the same labeled box", async (
   await click("mundo");
   const spinner = host.querySelector('[aria-label="Loading translation"]');
   const box = spinner.parentElement;
+  expect(playWordSnippet).not.toHaveBeenCalled();
   expect(box.textContent).toBe("Translation in Context");
   expect(host.textContent).not.toContain("Other meanings");
   await act(async () =>
@@ -221,7 +227,41 @@ test("the translation replaces the spinner inside the same labeled box", async (
   );
   expect(box.contains(spinner)).toBe(false);
   expect(box.textContent).toBe("Translation in ContextWorld");
+  expect(playWordSnippet).not.toHaveBeenCalled();
   expect(host.textContent).not.toContain("Other meanings");
+});
+
+test("a cached translation stays silent across layout changes and reopening", async () => {
+  const vocabCache = [
+    { word: "mundo", translation: "world", alternateMeanings: [] },
+  ];
+  searchTranscriptWord.mockResolvedValue([]);
+  renderPractice({ vocabCache });
+  await click("mundo");
+  mockWidth = 390;
+  renderPractice({ vocabCache });
+  await click("Close word examples");
+  await click("mundo");
+  expect(playWordSnippet).not.toHaveBeenCalled();
+  expect(fetchVocabTranslation).not.toHaveBeenCalled();
+});
+
+test("a late translation does not interrupt manual playback", async () => {
+  let finish;
+  searchTranscriptWord.mockResolvedValue([]);
+  fetchVocabTranslation.mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await click("mundo");
+  await click("Play original word");
+  await act(async () =>
+    finish({ translation: "world", alternateMeanings: [] }),
+  );
+  expect(playWordSnippet.mock.calls).toEqual([
+    [{ word: "mundo", start: 1, end: 2 }, false],
+  ]);
 });
 
 test("opens immediately and translates the original sentence independently of the clip", async () => {
@@ -354,8 +394,13 @@ test("clicks pause and replay the example while Space and Return stay with the o
   const unbind = bindSegmentShortcuts(document, main);
   jest.useFakeTimers();
   try {
+    expect(host.querySelector('[data-video="example"]').dataset.autoplay).toBe(
+      "true",
+    );
+    expect(playWordSnippet).not.toHaveBeenCalled();
     await click("Next clip");
     const example = host.querySelector('[data-video="next"]');
+    expect(example.dataset.autoplay).toBe("true");
     act(() => mockReportPlaying(true));
     example.focus();
     act(() => {
@@ -432,6 +477,7 @@ test("switching words cancels stale results and leaves translation available wit
   );
   expect(host.textContent).toContain("World");
   expect(host.textContent).not.toContain("Hello");
+  expect(playWordSnippet).not.toHaveBeenCalled();
   expect(host.textContent).toContain("No other videos");
 });
 
@@ -449,6 +495,7 @@ test("keeps the translation accessible in the full-width mobile examples panel",
   ).parentElement;
   expect(examples.textContent).toContain("MundoTranslation in ContextWorld");
   expect(examples.textContent).toContain("Other meaningsEarth");
+  expect(playWordSnippet).not.toHaveBeenCalled();
   await click("Play original word");
   expect(playWordSnippet).toHaveBeenCalledWith(
     { word: "mundo", start: 1, end: 2 },

@@ -25,6 +25,7 @@ export function PracticeSurface({
       ]}
     >
       <ScrollView
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           styles.layout,
           showingResult && styles.centered,

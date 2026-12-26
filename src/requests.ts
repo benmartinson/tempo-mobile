@@ -1137,7 +1137,9 @@ export const restoreUserUIState = async ({
       showReviewMode:
         uiState.show_review_mode ?? DEFAULT_USER_SETTINGS.showReviewMode,
       reviewFrequency:
-        uiState.review_frequency ?? DEFAULT_USER_SETTINGS.reviewFrequency,
+        uiState.review_frequency != null && uiState.review_frequency >= 1
+          ? uiState.review_frequency
+          : DEFAULT_USER_SETTINGS.reviewFrequency,
       autoSelectDifficulty:
         uiState.auto_select_difficulty ??
         DEFAULT_USER_SETTINGS.autoSelectDifficulty,

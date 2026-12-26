@@ -1,14 +1,16 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AccuracyResult, LanguageCode, Sentence } from "../../types";
+import { loadShadowedIndices } from "../../helpers/segmentIndices";
 import { fetchRecallTranslation } from "../../requests";
 import FullSegmentTranscriptBubble from "../common/FullSegmentTranscriptBubble";
 import RecordingControls from "../common/RecordingControls";
@@ -25,9 +27,10 @@ interface RecallButtonProps {
   supabase: SupabaseClient;
   userId: string;
   recordId: string;
-  target: Sentence;
-  previousText?: string;
-  nextText?: string;
+  sentences: Sentence[];
+  currentIndex: number;
+  preferredDistance: number;
+  onDistanceChange: (distance: number) => void;
   translationLanguage: LanguageCode;
   onReady: (recall: Recall) => void;
 }
@@ -36,42 +39,65 @@ export function RecallButton({
   supabase,
   userId,
   recordId,
-  target,
-  previousText,
-  nextText,
+  sentences,
+  currentIndex,
+  preferredDistance,
+  onDistanceChange,
   translationLanguage,
   onReady,
 }: RecallButtonProps) {
-  const [eligible, setEligible] = useState(false);
+  const [shadowed, setShadowed] = useState<Set<number>>(new Set());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [focused, setFocused] = useState(false);
+  const distanceInput = useRef<TextInput>(null);
   const request = useRef<AbortController | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    setEligible(false);
-    const check = async () => {
-      const { data, error } = await supabase
-        .from("user_shadow_result")
-        .select("sentence")
-        .eq("user_id", userId)
-        .eq("video_id", Number(recordId))
-        .eq("sentence", target.index)
-        .maybeSingle();
-      if (error) throw error;
-      if (!cancelled) setEligible(!!data);
-    };
-    void check().catch((err) => console.warn("Recall lookup failed", err));
+    loadShadowedIndices(supabase, userId, recordId, currentIndex)
+      .then((indices) => {
+        if (!cancelled) setShadowed(indices);
+      })
+      .catch((err) => console.warn("Recall lookup failed", err));
     return () => {
       cancelled = true;
       request.current?.abort();
     };
-  }, [supabase, userId, recordId, target.index]);
+  }, [supabase, userId, recordId, currentIndex]);
 
-  if (!eligible) return null;
+  const distances = useMemo(
+    () =>
+      Array.from(shadowed)
+        .filter(
+          (index) => index < currentIndex && sentences[index]?.words.length,
+        )
+        .map((index) => currentIndex - index)
+        .sort((a, b) => a - b),
+    [shadowed, currentIndex, sentences],
+  );
+  if (!distances.length) return null;
+
+  const requested = draft ? Number(draft) : preferredDistance;
+  const nearest = distances.reduce((best, value) =>
+    Math.abs(value - requested) < Math.abs(best - requested) ? value : best,
+  );
+  const value = draft ?? String(nearest);
+  const valid = Number(value) === nearest;
+  const label = "Test Recall of Previous Segment";
+
+  const finishEditing = () => {
+    setFocused(false);
+    if (draft === null) return;
+    if (valid && nearest !== preferredDistance) onDistanceChange(nearest);
+    if (valid || !draft) setDraft(null);
+  };
 
   const start = async () => {
-    if (request.current) return;
+    if (request.current || !valid) return;
+    distanceInput.current?.blur();
+    const target = sentences[currentIndex - nearest];
     const controller = new AbortController();
     request.current = controller;
     setLoading(true);
@@ -80,8 +106,8 @@ export function RecallButton({
       const [translation, names] = await Promise.all([
         fetchRecallTranslation({
           text: target.text,
-          previousText,
-          nextText,
+          previousText: sentences[target.index - 1]?.text,
+          nextText: sentences[target.index + 1]?.text,
           translationLanguage,
           signal: controller.signal,
         }),
@@ -109,21 +135,54 @@ export function RecallButton({
 
   return (
     <View style={styles.action}>
-      <TouchableOpacity
-        accessibilityRole="button"
-        style={styles.button}
-        onPress={start}
-        disabled={loading}
-      >
-        {loading ? (
-          <ActivityIndicator size="small" color="#5559b9" />
-        ) : (
-          <MaterialIcons name="psychology" size={21} color="#5559b9" />
-        )}
-        <Text style={styles.link}>
-          {loading ? "Translating…" : "Test Recall of Previous Segment"}
+      <View style={styles.button}>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={valid ? `${label} (${nearest} back)` : label}
+          style={[styles.start, !valid && styles.disabled]}
+          onPress={start}
+          disabled={loading || !valid}
+        >
+          {loading ? (
+            <ActivityIndicator size="small" color="#5559b9" />
+          ) : (
+            <MaterialIcons name="psychology" size={21} color="#5559b9" />
+          )}
+          <Text style={styles.link}>{loading ? "Translating…" : label}</Text>
+        </TouchableOpacity>
+        <View style={styles.distanceGroup}>
+          <TextInput
+            ref={distanceInput}
+            accessibilityLabel="Segments back"
+            inputMode="numeric"
+            returnKeyType="done"
+            selectTextOnFocus
+            editable={!loading}
+            value={value}
+            onFocus={() => setFocused(true)}
+            onChangeText={(text) => {
+              if (!/^\d*$/.test(text)) return;
+              setDraft(text);
+              setError(false);
+            }}
+            onBlur={finishEditing}
+            style={[
+              styles.distanceInput,
+              focused && styles.distanceFocused,
+              !valid && value !== "" && styles.distanceInvalid,
+            ]}
+          />
+          <Text style={styles.unit}>back</Text>
+        </View>
+      </View>
+      {!valid && value !== "" && (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {requested < 1
+            ? "Enter at least 1."
+            : "No shadowed segment at that distance."}{" "}
+          Try {nearest} back.
         </Text>
-      </TouchableOpacity>
+      )}
       {error && (
         <Text accessibilityRole="alert" style={styles.error}>
           Couldn’t translate this segment. Please try again.
@@ -256,7 +315,7 @@ export function RecallPrompt({
       <Text accessibilityRole="header" style={styles.translation}>
         {recall.translation}
       </Text>
-      <View style={styles.mic}>
+      <View style={styles.recordingRow}>
         <RecordingControls
           practice
           showContainer={false}
@@ -266,9 +325,7 @@ export function RecallPrompt({
           onMic={recording ? () => void recorder.finish(false) : onStart}
           onTrash={() => void recorder.finish(true)}
         />
-      </View>
-      {recording ? (
-        <View style={styles.indicator}>
+        {recording && (
           <RecordingIndicator
             warningSeconds={
               recorder.seconds <= PRACTICE_WARNING_SECONDS
@@ -276,8 +333,9 @@ export function RecallPrompt({
                 : 0
             }
           />
-        </View>
-      ) : (
+        )}
+      </View>
+      {!recording && (
         <Text style={styles.hint}>Say the original line from memory.</Text>
       )}
       <FullSegmentTranscriptBubble
@@ -298,12 +356,46 @@ const styles = StyleSheet.create({
   button: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 11,
+    maxWidth: "100%",
+    paddingRight: 14,
     backgroundColor: "#f1f3fc",
     borderRadius: 24,
   },
+  start: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexShrink: 1,
+    gap: 8,
+    paddingLeft: 16,
+    paddingRight: 10,
+    paddingVertical: 11,
+  },
+  distanceGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    borderLeftWidth: 1,
+    borderLeftColor: "#d6daef",
+    paddingLeft: 10,
+  },
+  distanceInput: {
+    width: 48,
+    height: 32,
+    padding: 0,
+    backgroundColor: "white",
+    borderWidth: 1,
+    borderColor: "#cbd0ee",
+    borderRadius: 9,
+    textAlign: "center",
+    fontSize: 16,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+    color: "#3d4296",
+  },
+  distanceFocused: { borderColor: "#5559b9", borderWidth: 2 },
+  distanceInvalid: { borderColor: "#b94855" },
+  unit: { fontSize: 14, fontWeight: "600", color: "#55598a" },
+  disabled: { opacity: 0.5 },
   link: {
     fontSize: 14,
     fontWeight: "600",
@@ -327,9 +419,14 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: "#2b3050",
   },
-  mic: { alignItems: "center", marginTop: 6 },
+  recordingRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    marginTop: 6,
+  },
   hint: { color: "#59617a", fontSize: 13, textAlign: "center" },
-  indicator: { alignItems: "center" },
   back: {
     position: "absolute",
     top: -10,

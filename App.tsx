@@ -119,7 +119,7 @@ const linking: any = {
     // } else if (segments[0] === "creator" && segments[1] === "sign_up") {
     //   params.creatorSignUp = true;
     // }
-    if (!segments[0] || segments[0] === "compose" || segments[0] === "browse") {
+    if (!segments[0] || ["home", "compose", "browse"].includes(segments[0])) {
       params.compose = true;
       const composeVideoId = searchParams.get("video");
       if (composeVideoId) {
@@ -161,7 +161,7 @@ const linking: any = {
         typeof composeVideoId === "string" && composeVideoId
           ? `?video=${encodeURIComponent(composeVideoId)}`
           : "";
-      return `/compose${composeVideoParam}`;
+      return `/home${composeVideoParam}`;
     }
     if (videoId) {
       const clipParam =
@@ -171,21 +171,21 @@ const linking: any = {
       return `/video/${encodeURIComponent(videoId)}${clipParam}`;
     }
     if (channelId) return `/channel/${encodeURIComponent(channelId)}`;
-    return "/compose";
+    return "/home";
   },
 };
 
-const useComposeRootRedirect = () => {
+const useHomeRedirect = () => {
   React.useEffect(() => {
     if (Platform.OS !== "web" || typeof window === "undefined") return;
 
-    const path = window.location.pathname;
-    if (path !== "/" && path !== "" && path !== "/browse") return;
+    const path = window.location.pathname.replace(/\/$/, "");
+    if (!["", "/compose", "/browse"].includes(path)) return;
 
     window.history.replaceState(
       window.history.state,
       "",
-      `/compose${window.location.search}${window.location.hash}`,
+      `/home${window.location.search}${window.location.hash}`,
     );
   }, []);
 };
@@ -243,7 +243,7 @@ const MainApp: React.FC = () => {
 
   // Sync currentSentence changes to the database
   useUIStateSync();
-  useComposeRootRedirect();
+  useHomeRedirect();
 
   // Use authenticated client when available, raw client for guests
   const publicSupabase = clerkSupabase ?? rawSupabase;

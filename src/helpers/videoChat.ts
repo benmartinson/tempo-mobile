@@ -1,3 +1,4 @@
+import { loadShadowedIndices, loadSavedIndices } from "./segmentIndices";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Sentence, VideoContext } from "../types";
 
@@ -10,29 +11,9 @@ export async function loadChatIndices(
   { recordId, videoViewId }: Pick<VideoContext, "recordId" | "videoViewId">,
   scope: FilteredScope,
 ) {
-  const indices = new Set<number>();
-  const pageSize = 500;
-  for (let start = 0; ; start += pageSize) {
-    // Both tables reference the flattened sentence index used by the player.
-    const query =
-      scope === "shadowed"
-        ? supabase
-            .from("user_shadow_result")
-            .select("segment_index:sentence")
-            .eq("user_id", userId)
-            .eq("video_id", Number(recordId))
-            .order("sentence")
-        : supabase
-            .from("video_view_focus_sentence")
-            .select("segment_index")
-            .eq("video_view_id", videoViewId)
-            .order("segment_index");
-
-    const { data, error } = await query.range(start, start + pageSize - 1);
-    if (error) throw error;
-    for (const row of data) indices.add(row.segment_index);
-    if (data.length < pageSize) return indices;
-  }
+  return scope === "shadowed"
+    ? loadShadowedIndices(supabase, userId, recordId)
+    : loadSavedIndices(supabase, videoViewId);
 }
 
 export function transcriptText(sentences: Sentence[], indices?: Set<number>) {
