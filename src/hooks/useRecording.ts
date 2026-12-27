@@ -6,6 +6,12 @@ import {
 } from "expo-audio";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import {
+  isMacBrowser,
+  openWebMicrophone,
+  startMacRecording,
+  macMicrophoneError,
+} from "../helpers/webMicrophone";
+import {
   getRecordingConfig,
   requestMicrophonePermission,
   setAudioModeForRecording,
@@ -39,7 +45,8 @@ export const useRecording = (
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const recorder = useAudioRecorder(getRecordingConfig());
 
-  const recordingRef = useRef<AudioRecorder | null>(null);
+  const recordingRef = useRef<Pick<AudioRecorder, "stop" | "uri"> | null>(null);
+  const macSession = useRef<AbortController | null>(null);
   const hasSpokenRef = useRef(false);
   const silenceStartRef = useRef<number | null>(null);
   const [passedSilenceThreshold, setPassedSilenceThreshold] = useState(false);
@@ -83,6 +90,12 @@ export const useRecording = (
 
   const requestPermission = useCallback(async (): Promise<boolean> => {
     try {
+      if (isMacBrowser) {
+        const stream = await openWebMicrophone();
+        stream.getTracks().forEach((track) => track.stop());
+        setHasPermission(true);
+        return true;
+      }
       const granted = await requestMicrophonePermission();
       setHasPermission(granted);
       if (!granted) {
@@ -92,7 +105,11 @@ export const useRecording = (
       }
       return granted;
     } catch (err) {
-      onErrorRef.current?.("Failed to request microphone permission");
+      onErrorRef.current?.(
+        isMacBrowser
+          ? macMicrophoneError(err)
+          : "Failed to request microphone permission",
+      );
       console.error("Permission error:", err);
       setHasPermission(false);
       return false;
@@ -100,6 +117,8 @@ export const useRecording = (
   }, []);
 
   const cleanup = useCallback(async () => {
+    macSession.current?.abort();
+    macSession.current = null;
     if (recordingRef.current) {
       try {
         await recordingRef.current.stop();
@@ -111,9 +130,9 @@ export const useRecording = (
     }
   }, []);
 
-  // Request microphone permission on mount
+  // Opening a video on a Mac should never connect to a Continuity microphone.
   useEffect(() => {
-    requestPermission();
+    if (!isMacBrowser) requestPermission();
 
     // Cleanup on unmount
     return () => {
@@ -122,30 +141,45 @@ export const useRecording = (
   }, [cleanup, requestPermission]);
 
   const startRecording = useCallback(async () => {
-    if (!hasPermission) {
+    if (macSession.current) return false;
+    if (!isMacBrowser && !hasPermission) {
       const granted = await requestPermission();
       if (!granted) {
         return false;
       }
     }
 
+    const session = isMacBrowser ? new AbortController() : null;
+    macSession.current = session;
     try {
       // Configure audio mode for recording
       if (!options.skipAudioModeChange) {
         await setAudioModeForRecording(true);
       }
 
-      // Create recording with PCM format
-      await recorder.prepareToRecordAsync(getRecordingConfig());
-
-      recordingRef.current = recorder;
-      recorder.record();
+      const config = getRecordingConfig();
+      if (session) {
+        recordingRef.current = await startMacRecording(
+          config.web ?? {},
+          session.signal,
+        );
+        setHasPermission(true);
+      } else {
+        await recorder.prepareToRecordAsync(config);
+        recordingRef.current = recorder;
+        recorder.record();
+      }
       setIsRecording(true);
       activateKeepAwakeAsync("recording");
       return true;
     } catch (err) {
+      if (session?.signal.aborted) return false;
       console.error("Failed to start recording:", err);
-      onErrorRef.current?.("Failed to start recording. Please try again.");
+      onErrorRef.current?.(
+        isMacBrowser
+          ? macMicrophoneError(err)
+          : "Failed to start recording. Please try again.",
+      );
       await cleanup();
       if (!options.skipAudioModeChange) {
         await setAudioModeForRecording(false).catch((error) =>
@@ -158,6 +192,7 @@ export const useRecording = (
 
   const stopRecording = useCallback(
     async (userTrashed: boolean = false): Promise<string | null> => {
+      if (userTrashed || !recordingRef.current) macSession.current?.abort();
       setIsRecording(false);
       deactivateKeepAwake("recording");
 
@@ -174,6 +209,7 @@ export const useRecording = (
         }
         recordingRef.current = null;
       }
+      macSession.current = null;
 
       // Reset audio mode — this deactivates/reactivates the iOS audio
       // session to fully clear the PlayAndRecord pipeline.

@@ -313,7 +313,7 @@ export function RecallPrompt({
         Recall · Segment {recall.target.index + 1}
       </Text>
       <Text accessibilityRole="header" style={styles.translation}>
-        {recall.translation}
+        {recall.translation.replace(/,\s*$/, "...")}
       </Text>
       <View style={styles.recordingRow}>
         <RecordingControls

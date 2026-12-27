@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "react-native";
 import { backendFetch } from "../helpers/backendFetch";
+import { openWebMicrophone } from "../helpers/webMicrophone";
 
 type RealtimeEvent = {
   type?: string;
@@ -179,9 +180,7 @@ export const useRealtimeTranscription =
 
         const g = globalThis as any;
         const pc = new g.RTCPeerConnection();
-        const stream = await g.navigator.mediaDevices.getUserMedia({
-          audio: true,
-        });
+        const stream = await openWebMicrophone();
 
         if (sessionIdRef.current !== sessionId) {
           closeLocalConnection(pc, stream);

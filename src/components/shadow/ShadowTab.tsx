@@ -27,6 +27,7 @@ import * as FileSystem from "expo-file-system/legacy";
 import { RootState, SegmentWord, VoiceCommand } from "../../types";
 import SelectVideoPrompt from "./SelectVideoPrompt";
 import { useRecording } from "../../hooks/useRecording";
+import { isMacBrowser } from "../../helpers/webMicrophone";
 import { useRealtimeTranscription } from "../../hooks/useRealtimeTranscription";
 import {
   chargeRealtimeTranscription,
@@ -558,6 +559,10 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
   const handleGrantPermissionPress = useCallback(async () => {
     if (Platform.OS !== "web") {
       await Linking.openSettings();
+      return;
+    }
+    if (isMacBrowser) {
+      if (await requestPermission()) setError(null);
       return;
     }
 

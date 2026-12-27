@@ -494,6 +494,13 @@ describe("recalling a previously shadowed segment", () => {
     expect(host.textContent).toContain("Recall · Segment 1");
   });
 
+  test("replaces only the final comma in the recall translation with three dots", async () => {
+    await scoreOriginal();
+    fetchRecallTranslation.mockResolvedValueOnce("Oui, mais ensuite, ");
+    await press(label);
+    expect(host.textContent).toContain("Oui, mais ensuite...");
+  });
+
   test("uses the closest available distance and scores that segment", async () => {
     await scoreOriginal([1, 2]);
     await press(recallLabel(2));
