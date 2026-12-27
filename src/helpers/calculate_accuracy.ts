@@ -43,101 +43,62 @@ function similarity(a: string, b: string): number {
   return raw;
 }
 
-const autoMatchProperNouns = (
-  details,
-  spoken,
-  usedSpokenIndices,
-  matchedCount,
-  matchedScore,
-) => {
-  const available = spoken
-    .map((w, i) => (!usedSpokenIndices.has(i) ? i : -1))
-    .filter((i) => i !== -1);
+const normalizeWords = (words: string[]) =>
+  words.map(normalize).filter(Boolean);
 
-  let idx = 0;
-
-  for (const detail of details) {
-    if (!detail.matched && detail.isProperNoun && idx < available.length) {
-      detail.matched = true;
-      detail.spokenWord = detail.targetWord;
-      detail._spokenIndex = available[idx];
-      detail._matchScore = 1;
-
-      idx++;
-      matchedCount++;
-      matchedScore += 1;
-    }
+// Keep multi-word names together so "de" in "Ciudad de México" never exempts
+// every occurrence of "de" elsewhere in the transcript.
+function markNames(
+  details: AccuracyDetail[],
+  targets: string[],
+  names: string[],
+) {
+  const phrases = names
+    .map((name) => normalizeWords(name.split(/\s+/)))
+    .filter((parts) => parts.length)
+    .sort((a, b) => b.length - a.length);
+  const spans: { start: number; end: number }[] = [];
+  for (let start = 0; start < targets.length; start++) {
+    const phrase = phrases.find((parts) =>
+      parts.every((part, offset) => part === targets[start + offset]),
+    );
+    if (!phrase) continue;
+    const end = start + phrase.length;
+    for (let i = start; i < end; i++) details[i].isProperNoun = true;
+    spans.push({ start, end });
+    start = end - 1;
   }
+  return spans;
+}
 
-  return {
-    finalMatchedCount: matchedCount,
-    finalMatchedScore: matchedScore,
-  };
-};
+function matchScore(spoken: string, target: string, detail: AccuracyDetail) {
+  // A correctly spoken name always counts. Only the contextual rule below
+  // can give credit for an omitted or mistranscribed name.
+  if (detail.isProperNoun) return spoken === target ? 1 : 0;
+  return similarity(spoken, target);
+}
 
-const applyMatches = (matches, details, spoken, targets, originalSpoken) => {
-  const usedSpokenIndices = new Set<number>();
-  let matchedCount = 0;
-  let matchedScore = 0;
-
-  for (const { spokenIdx, detailIdx } of matches) {
-    const detail = details[detailIdx];
-    const score = similarity(spoken[spokenIdx], targets[detailIdx]);
-
-    detail.matched = true;
-    detail.spokenWord =
-      score === 1 ? detail.targetWord : originalSpoken[spokenIdx];
-    detail._spokenIndex = spokenIdx;
-    detail._matchScore = score;
-
-    usedSpokenIndices.add(spokenIdx);
-    matchedCount++;
-    matchedScore += score;
-  }
-
-  return { matchedCount, matchedScore, usedSpokenIndices };
-};
-
-const getNonProperTargetIndices = (details) =>
-  details.map((d, i) => (d.isProperNoun ? -1 : i)).filter((i) => i !== -1);
-
-const buildDetails = (targetWords, normalizedProperNouns) => {
-  const details = [];
-  const normalizedTargets = [];
-
-  for (const targetWord of targetWords) {
-    const nt = normalize(targetWord);
-    if (!nt) continue;
-
-    normalizedTargets.push(nt);
-
-    const isProperNoun = normalizedProperNouns.some((noun) => noun === nt);
-
-    details.push({
-      targetWord,
-      matched: false,
-      isProperNoun,
-    });
-  }
-
-  return { details, normalizedTargets };
-};
-
-const backtrackMatches = (dp, spoken, targets, targetIndices) => {
+const backtrackMatches = (dp, spoken, targets, details) => {
   let i = spoken.length;
-  let j = targetIndices.length;
+  let j = details.length;
 
   const matches = [];
 
   while (i > 0 && j > 0) {
-    const tIdx = targetIndices[j - 1];
-    let score = similarity(spoken[i - 1], targets[tIdx]);
+    const tIdx = j - 1;
+    // On ties keep the ordinary word that can anchor name credit, e.g. the
+    // first "de" when the learner shortens "de Ciudad de México" to "de".
+    if (details[tIdx].isProperNoun && dp[i][j] === dp[i][j - 1]) {
+      j--;
+      continue;
+    }
+    const score = matchScore(spoken[i - 1], targets[tIdx], details[tIdx]);
 
     if (
       score >= 0.6 &&
       Math.abs(dp[i][j] - (dp[i - 1][j - 1] + score)) < 1e-9
     ) {
-      matches.push({ spokenIdx: i - 1, detailIdx: tIdx });
+      matches.push({ spokenIdx: i - 1, detailIdx: tIdx, score });
       i--;
       j--;
     } else if (dp[i - 1][j] >= dp[i][j - 1]) {
@@ -150,16 +111,15 @@ const backtrackMatches = (dp, spoken, targets, targetIndices) => {
   return matches.reverse();
 };
 
-const buildDpMatrix = (spoken, targets, targetIndices) => {
+const buildDpMatrix = (spoken, targets, details) => {
   const n = spoken.length;
-  const m = targetIndices.length;
+  const m = details.length;
 
   const dp = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
 
   for (let i = 1; i <= n; i++) {
     for (let j = 1; j <= m; j++) {
-      const tIdx = targetIndices[j - 1];
-      const score = similarity(spoken[i - 1], targets[tIdx]);
+      const score = matchScore(spoken[i - 1], targets[j - 1], details[j - 1]);
 
       if (score >= 0.6) {
         dp[i][j] = Math.max(
@@ -176,66 +136,50 @@ const buildDpMatrix = (spoken, targets, targetIndices) => {
   return dp;
 };
 
-const normalizeWords = (words: string[]) =>
-  words.map(normalize).filter(Boolean);
-/**
- * Calculate accuracy by comparing spoken words against target words.
- * Uses LCS (Longest Common Subsequence) to find the best order-preserving
- * alignment between spoken and target words.
- */
-
+/** Align spoken words in order, then apply name credit using exact neighbors. */
 export const calculateAccuracy = (
   spokenWords: string[],
   targetWords: string[],
   properNouns: string[] = [],
-) => {
-  spokenWords = spokenWords.map((w) => w.replace(/["'"]/g, ""));
-  if (targetWords.length === 0) {
-    return { percentage: 100, matchedWords: 0, totalWords: 0, details: [] };
+): AccuracyResult => {
+  const originals = spokenWords
+    .map((word) => word.replace(/["']/g, ""))
+    .filter((word) => normalize(word));
+  const spoken = originals.map(normalize);
+  const details: AccuracyDetail[] = targetWords
+    .filter((word) => normalize(word))
+    .map((targetWord) => ({ targetWord, matched: false, isProperNoun: false }));
+  const targets = details.map(({ targetWord }) => normalize(targetWord));
+  const names = markNames(details, targets, properNouns);
+  const dp = buildDpMatrix(spoken, targets, details);
+  const matches = backtrackMatches(dp, spoken, targets, details);
+
+  for (const { spokenIdx, detailIdx, score } of matches) {
+    const detail = details[detailIdx];
+    detail.matched = true;
+    detail.spokenWord = score === 1 ? detail.targetWord : originals[spokenIdx];
+    detail._spokenIndex = spokenIdx;
+    detail._matchScore = score;
   }
 
-  const normalizedSpoken = normalizeWords(spokenWords);
-  const normalizedProperNouns = normalizeWords(properNouns);
-
-  const { details, normalizedTargets } = buildDetails(
-    targetWords,
-    normalizedProperNouns,
-  );
-
-  const targetIndices = getNonProperTargetIndices(details);
-
-  const dp = buildDpMatrix(normalizedSpoken, normalizedTargets, targetIndices);
-
-  const matches = backtrackMatches(
-    dp,
-    normalizedSpoken,
-    normalizedTargets,
-    targetIndices,
-  );
-
-  const { matchedCount, matchedScore, usedSpokenIndices } = applyMatches(
-    matches,
-    details,
-    normalizedSpoken,
-    normalizedTargets,
-    spokenWords,
-  );
-
-  const { finalMatchedCount, finalMatchedScore } = autoMatchProperNouns(
-    details,
-    normalizedSpoken,
-    usedSpokenIndices,
-    matchedCount,
-    matchedScore,
-  );
+  const correctNeighbor = (word?: AccuracyDetail) =>
+    !word || word.isProperNoun || word._matchScore === 1;
+  for (const { start, end } of names) {
+    if (!correctNeighbor(details[start - 1]) || !correctNeighbor(details[end]))
+      continue;
+    for (let i = start; i < end; i++) {
+      const detail = details[i];
+      detail.matched = true;
+      detail.spokenWord = detail.targetWord;
+      detail._matchScore = 1;
+    }
+  }
 
   const totalWords = details.length;
-  const percentage =
-    totalWords > 0 ? Math.floor((finalMatchedScore / totalWords) * 100) : 0;
-
+  const score = details.reduce((sum, d) => sum + (d._matchScore ?? 0), 0);
   return {
-    percentage,
-    matchedWords: finalMatchedCount,
+    percentage: totalWords ? Math.floor((score / totalWords) * 100) : 100,
+    matchedWords: details.filter((d) => d.matched).length,
     totalWords,
     details,
   };

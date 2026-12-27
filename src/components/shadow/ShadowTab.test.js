@@ -2,7 +2,11 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { sendAudioForTranscription } from "../../helpers/streaming_helpers";
-import { fetchRecallTranslation, persistUserSettings } from "../../requests";
+import {
+  fetchRecallTranslation,
+  fetchVideoProperNouns,
+  persistUserSettings,
+} from "../../requests";
 import ShadowTab from "./ShadowTab";
 
 let mockWidth;
@@ -10,6 +14,7 @@ let mockSupabase = null;
 let mockRecordingUri = "recording";
 const mockStartRecording = jest.fn();
 const mockState = {
+  allVideos: [],
   currentVideo: {
     recordId: "72",
     currentSentence: 0,
@@ -131,6 +136,7 @@ jest.mock("../../../utils/supabase", () => ({
 }));
 jest.mock("../../requests", () => ({
   fetchRecallTranslation: jest.fn(),
+  fetchVideoProperNouns: jest.fn(async () => []),
   persistUserSettings: jest.fn(),
 }));
 jest.mock("../common/WordModal", () => () => null);
@@ -256,7 +262,6 @@ test.each([
             unMutePlayer={jest.fn()}
             playSentence={replay}
             shadowMode="shadow"
-            orderedCharacters={[]}
             time={0}
           />,
         ),
@@ -303,7 +308,7 @@ test.each([
 );
 
 describe("recalling a previously shadowed segment", () => {
-  let host, root, shadow, names, next, replay;
+  let host, root, shadow, next, replay;
   const recallLabel = (distance) =>
     `Test Recall of Previous Segment (${distance} back)`;
   const label = recallLabel(3);
@@ -356,12 +361,9 @@ describe("recalling a previously shadowed segment", () => {
     mockState.currentVideo.currentSentence = 3;
     mockState.userSettings.reviewFrequency = 3;
     shadow = query();
-    names = query();
+    mockState.allVideos = [{ id: "72", proper_nouns: [] }];
     mockSupabase = {
-      from: jest.fn(
-        (table) =>
-          ({ user_shadow_result: shadow, sentence_insights: names })[table],
-      ),
+      from: jest.fn((table) => ({ user_shadow_result: shadow })[table]),
     };
     mockStartRecording.mockResolvedValue(true);
     fetchRecallTranslation.mockResolvedValue(translation);
@@ -397,7 +399,6 @@ describe("recalling a previously shadowed segment", () => {
           unMutePlayer={jest.fn()}
           playSentence={replay}
           shadowMode="shadow"
-          orderedCharacters={[]}
           time={0}
         />,
       ),
@@ -415,6 +416,30 @@ describe("recalling a previously shadowed segment", () => {
     expect(fetchRecallTranslation).not.toHaveBeenCalled();
     mockRecordingUri = "recall";
   };
+
+  test("loads names on video open and applies them when scoring recall", async () => {
+    fetchVideoProperNouns.mockResolvedValueOnce(["Mundo"]);
+    await scoreOriginal();
+    expect(fetchVideoProperNouns).toHaveBeenCalledWith("72");
+    await press(label);
+    await click("[data-mic]");
+    sendAudioForTranscription.mockResolvedValueOnce({ transcript: "hola" });
+    await click("[data-mic]");
+    expect(host.querySelector('[data-audio="recall"]').dataset.score).toBe(
+      "100",
+    );
+    expect(fetchVideoProperNouns).toHaveBeenCalledTimes(1);
+  });
+
+  test("uses the cached video names for normal scoring without a request", async () => {
+    mockState.allVideos[0].proper_nouns = ["Mundo"];
+    mockState.currentVideo.currentSentence = 0;
+    sendAudioForTranscription
+      .mockReset()
+      .mockResolvedValueOnce({ transcript: "Hola" });
+    await scoreOriginal([]);
+    expect(fetchVideoProperNouns).not.toHaveBeenCalled();
+  });
 
   test("no recall on the first segment", async () => {
     mockState.currentVideo.currentSentence = 0;
@@ -555,7 +580,7 @@ describe("recalling a previously shadowed segment", () => {
         nextText: "cinco",
       }),
     );
-    expect(names.eq).toHaveBeenCalledWith("sentence_index", 3);
+    expect(fetchVideoProperNouns).toHaveBeenCalledTimes(1);
     await click('[aria-label="Back to results"]');
     expect(distanceInput().value).toBe("1");
   });
@@ -586,7 +611,7 @@ describe("recalling a previously shadowed segment", () => {
       translationLanguage: "fr",
       signal: expect.anything(),
     });
-    expect(names.eq).toHaveBeenCalledWith("sentence_index", 0);
+    expect(mockSupabase.from).not.toHaveBeenCalledWith("sentence_insights");
     expect(host.textContent).toContain(translation);
     expect(host.textContent).not.toContain("45");
     expect(host.querySelector("[data-next]")).toBeNull();

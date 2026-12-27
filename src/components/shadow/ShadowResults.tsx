@@ -21,7 +21,6 @@ interface ShadowResultsProps {
   accuracyResult: AccuracyResult;
   handleNextSentence: () => void;
   handleRetry: () => void;
-  properNouns?: string[];
   onBackToShadow?: () => void;
   spokenLabel?: string;
   targetLabel?: string;
@@ -44,7 +43,6 @@ const ShadowResults: React.FC<ShadowResultsProps> = ({
   accuracyResult,
   handleNextSentence,
   handleRetry,
-  properNouns = [],
   spokenLabel = "Spoken: ",
   targetLabel = "Target: ",
   hideRetry = false,
@@ -135,11 +133,7 @@ const ShadowResults: React.FC<ShadowResultsProps> = ({
     detail: AccuracyResult["details"][0],
     index: number,
   ) => {
-    const isProperNoun = properNouns.some(
-      (noun) => normalizeWord(noun) === normalizeWord(detail.targetWord),
-    );
     const hasSpellingErrors =
-      !isProperNoun &&
       detail.matched &&
       detail.spokenWord &&
       normalizeWord(detail.spokenWord) !== normalizeWord(detail.targetWord);

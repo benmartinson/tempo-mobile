@@ -206,6 +206,7 @@ export interface ChannelTopic {
 }
 
 export interface Video {
+  proper_nouns?: string[] | null;
   clips?: number[];
   video_id: string;
   id: string;

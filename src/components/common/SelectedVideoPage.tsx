@@ -9,7 +9,6 @@ import {
   AppState,
 } from "react-native";
 import { useSelector, useDispatch } from "react-redux";
-import { useSupabaseWithClerk } from "../../../utils/supabase";
 import { RootState, SegmentWord } from "../../types";
 import {
   setSentenceByTime,
@@ -79,41 +78,6 @@ const SelectedVideoPage: React.FC = () => {
   );
   const currentSentenceIndex = currentVideo ? currentVideo.currentSentence : 0;
   const currentSentenceObject = currentVideo?.sentences[currentSentenceIndex];
-
-  // Scoring can use cached names without requesting a sentence translation.
-  const supabase = useSupabaseWithClerk();
-  const [orderedCharacters, setOrderedCharacters] = useState<string[]>([]);
-  const recordId = currentVideo?.recordId;
-  const segmentKey =
-    supabase && recordId ? `${recordId}:${currentSentenceIndex}` : null;
-  const [loadedSegmentKey, setLoadedSegmentKey] = useState<string | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    setOrderedCharacters([]);
-    if (!supabase || !recordId) {
-      setLoadedSegmentKey(null);
-      return;
-    }
-    const loadNames = async () => {
-      try {
-        const { data } = await supabase
-          .from("sentence_insights")
-          .select("proper_nouns")
-          .eq("video_id", recordId)
-          .eq("sentence_index", currentSentenceIndex)
-          .maybeSingle();
-        if (!cancelled) setOrderedCharacters(data?.proper_nouns ?? []);
-      } catch (error) {
-        console.warn("Could not load cached names:", error);
-      } finally {
-        if (!cancelled) setLoadedSegmentKey(segmentKey);
-      }
-    };
-    void loadNames();
-    return () => {
-      cancelled = true;
-    };
-  }, [supabase, recordId, currentSentenceIndex, segmentKey]);
 
   const getEndPadding = useCallback(
     (sentenceIndex: number) => {
@@ -463,8 +427,6 @@ const SelectedVideoPage: React.FC = () => {
         playerIsPlaying={playerIsPlaying}
         playingNow={playingNow}
         playerSpeed={playerSpeed}
-        isLoadingInsights={loadedSegmentKey !== segmentKey}
-        orderedCharacters={orderedCharacters}
         mutePlayer={mutePlayer}
         unMutePlayer={unMutePlayer}
         shadowMode={shadowMode}

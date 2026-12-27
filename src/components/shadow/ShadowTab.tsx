@@ -60,6 +60,7 @@ import { useSupabaseWithClerk } from "../../../utils/supabase";
 import WalkthroughModal from "../common/WalkthroughModal";
 import {
   deleteFocusSentence,
+  fetchVideoProperNouns,
   persistUserSettings,
   saveFocusSentence,
 } from "../../requests";
@@ -101,8 +102,6 @@ interface ShadowTabProps {
   playClipSnippet?: (start: number, end: number) => void;
   playerIsPlaying: boolean;
   playingNow: boolean;
-  isLoadingInsights: boolean;
-  orderedCharacters: string[];
   mutePlayer: () => void;
   unMutePlayer: () => void;
   shadowMode: "shadow" | "stream" | "voice";
@@ -158,8 +157,6 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
   playClipSnippet,
   playerIsPlaying,
   playingNow,
-  isLoadingInsights,
-  orderedCharacters,
   mutePlayer,
   unMutePlayer,
   shadowMode,
@@ -188,6 +185,20 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
   const recordingExtensionRef = useRef<NodeJS.Timeout | null>(null);
   // Speed control state (internal settings)
   const userSettings = useSelector((state: RootState) => state.userSettings);
+  const recordId = currentVideo?.recordId;
+  const cachedNames = useSelector(
+    (state: RootState) =>
+      state.allVideos.find((video) => video.id === recordId)?.proper_nouns,
+  );
+  // Start at video open without blocking playback. Early submissions and
+  // previously saved attempts wait for the same video-level lookup.
+  const videoNames = useRef<Promise<string[]> | null>(null);
+  useEffect(() => {
+    videoNames.current =
+      cachedNames?.length || !recordId || !userId
+        ? Promise.resolve(cachedNames ?? [])
+        : fetchVideoProperNouns(recordId);
+  }, [cachedNames, recordId, userId]);
   const targetLanguage = userSettings.targetLanguage ?? "es";
   const userCredits = useSelector((state: RootState) => state.userCredits);
   const playbackSpeed = userSettings.playbackSpeed;
@@ -309,23 +320,19 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
   );
 
   const calculateAccuracyFromWords = useCallback(
-    (spokenWords: string[]) => {
+    (spokenWords: string[], properNouns: string[]) => {
       const targetWords = currentSentenceObject?.words.map((w) => {
         return w.word;
       });
 
-      const accuracy = calculateAccuracy(
-        spokenWords,
-        targetWords,
-        orderedCharacters,
-      );
+      const accuracy = calculateAccuracy(spokenWords, targetWords, properNouns);
 
       return {
         ...accuracy,
         targetSentence: capitalize(currentSentenceObject?.text),
       };
     },
-    [currentSentenceObject?.words, orderedCharacters],
+    [currentSentenceObject],
   );
 
   const saveShadowResult = useCallback(
@@ -374,7 +381,9 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
       if (isCancelled()) return;
       if (result) {
         const spokenWords = result.spokenWords.split(/\s+/).filter(Boolean);
-        const accuracy = calculateAccuracyFromWords(spokenWords);
+        const names = await videoNames.current;
+        if (isCancelled()) return;
+        const accuracy = calculateAccuracyFromWords(spokenWords, names ?? []);
         // Keep the player visible when visiting a previously scored segment.
         setPreviousResults({ ...accuracy, recordingId: null });
       } else {
@@ -386,13 +395,12 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
   };
 
   useEffect(() => {
-    if (isLoadingInsights) return;
     let cancelled = false;
     void loadExistingShadowResult(() => cancelled);
     return () => {
       cancelled = true;
     };
-  }, [currentVideo?.recordId, currentSentenceIndex, isLoadingInsights]);
+  }, [recordId, currentSentenceIndex, userId, cachedNames]);
 
   useEffect(() => {
     Keyboard.dismiss();
@@ -435,6 +443,7 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
       setError(null);
       setIsProcessing(true);
 
+      const pendingNames = videoNames.current;
       let safeUri = uri;
       if (Platform.OS !== "web") {
         // Copy recording to a stable path so it survives temp file cleanup.
@@ -471,11 +480,12 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
         const spokenWords = transcriptionResult.transcript
           .split(/\s+/)
           .filter(Boolean);
+        const properNouns = (await pendingNames) ?? [];
         if (recall) {
           const accuracy = calculateAccuracy(
             spokenWords,
             recall.target.words.map((word) => word.word),
-            recall.properNouns,
+            properNouns,
           );
           setRecall((active) =>
             active === recall
@@ -483,7 +493,7 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
               : active,
           );
         } else {
-          const accuracy = calculateAccuracyFromWords(spokenWords);
+          const accuracy = calculateAccuracyFromWords(spokenWords, properNouns);
           if (!isVoiceMode) {
             setAccuracyResult(accuracy);
           } else {
@@ -1292,7 +1302,6 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
           accuracyResult={recall?.result?.accuracy ?? accuracyResult}
           handleNextSentence={handleShadowNextSentence}
           handleRetry={handleRetry}
-          properNouns={recall?.properNouns ?? orderedCharacters}
           variant={isWebScreen ? "webPanel" : "default"}
           audioUri={recall?.result?.audioUri ?? audioUri}
           onPlaybackStateChange={setIsPlayingRecording}

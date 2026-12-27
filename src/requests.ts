@@ -199,6 +199,70 @@ export const fetchVideoContext = async ({
   return { videoContext, videoView };
 };
 
+export async function fetchVideoProperNouns(
+  recordId: string,
+): Promise<string[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 45000);
+  try {
+    const response = await backendFetch(
+      `/videos/${encodeURIComponent(recordId)}/proper-nouns`,
+      { method: "POST", signal: controller.signal },
+    );
+    if (!response.ok)
+      throw new Error(`Video names unavailable (${response.status})`);
+    const { proper_nouns } = await response.json();
+    return proper_nouns;
+  } catch (error) {
+    console.warn("Could not load video names", error);
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Bump the version if the translation prompt or model changes. The complete
+// request body distinguishes identical lines with different surrounding text.
+const RECALL_CACHE_KEY = "tempo:recall-translations:v1";
+type RecallCacheEntry = [body: string, translation: string];
+
+async function readRecallCache(): Promise<RecallCacheEntry[]> {
+  try {
+    const raw = await AsyncStorage.getItem(RECALL_CACHE_KEY);
+    if (!raw) return [];
+    const entries = JSON.parse(raw);
+    if (!Array.isArray(entries)) return [];
+    return entries.filter(
+      (entry) =>
+        Array.isArray(entry) &&
+        typeof entry[0] === "string" &&
+        typeof entry[1] === "string" &&
+        entry[1].trim(),
+    );
+  } catch {
+    return [];
+  }
+}
+
+async function cacheRecallTranslation(body: string, translation: string) {
+  const entries = await readRecallCache();
+  entries.unshift([body, translation]);
+  // Limit both the count and the space used by unusually long segments.
+  let remaining = 200_000;
+  const end = entries.slice(0, 200).findIndex(([key, value]) => {
+    remaining -= key.length + value.length;
+    return remaining < 0;
+  });
+  try {
+    await AsyncStorage.setItem(
+      RECALL_CACHE_KEY,
+      JSON.stringify(entries.slice(0, end < 0 ? 200 : end)),
+    );
+  } catch {
+    // A storage quota or private browsing restriction shouldn't block recall.
+  }
+}
+
 export async function fetchRecallTranslation({
   text,
   previousText,
@@ -212,14 +276,20 @@ export async function fetchRecallTranslation({
   translationLanguage: LanguageCode;
   signal: AbortSignal;
 }) {
+  const body = JSON.stringify({
+    text,
+    language: translationLanguage,
+    previous_text: previousText?.slice(-4000),
+    next_text: nextText?.slice(0, 4000),
+  });
+  const entries = await readRecallCache();
+  if (signal.aborted) throw new Error("Recall cancelled");
+  const cached = entries.find(([key]) => key === body);
+  if (cached) return cached[1];
+
   const response = await backendFetch("/recall-translation", {
     method: "POST",
-    body: JSON.stringify({
-      text,
-      language: translationLanguage,
-      previous_text: previousText?.slice(-4000),
-      next_text: nextText?.slice(0, 4000),
-    }),
+    body,
     signal,
   });
   if (!response.ok) throw new Error("Recall translation unavailable");
@@ -227,7 +297,9 @@ export async function fetchRecallTranslation({
   if (typeof translation !== "string" || !translation.trim()) {
     throw new Error("Missing recall translation");
   }
-  return translation.trim();
+  const result = translation.trim();
+  if (!signal.aborted) await cacheRecallTranslation(body, result);
+  return result;
 }
 
 export const fetchVocabTranslation = async ({

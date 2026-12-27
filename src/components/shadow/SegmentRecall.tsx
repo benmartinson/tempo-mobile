@@ -19,7 +19,6 @@ import { RecordingIndicator, PRACTICE_WARNING_SECONDS } from "./CountdownTimer";
 export interface Recall {
   target: Sentence;
   translation: string;
-  properNouns: string[];
   result?: { accuracy: AccuracyResult; audioUri: string };
 }
 
@@ -103,28 +102,14 @@ export function RecallButton({
     setLoading(true);
     setError(false);
     try {
-      const [translation, names] = await Promise.all([
-        fetchRecallTranslation({
-          text: target.text,
-          previousText: sentences[target.index - 1]?.text,
-          nextText: sentences[target.index + 1]?.text,
-          translationLanguage,
-          signal: controller.signal,
-        }),
-        supabase
-          .from("sentence_insights")
-          .select("proper_nouns")
-          .eq("video_id", recordId)
-          .eq("sentence_index", target.index)
-          .maybeSingle(),
-      ]);
-      if (!controller.signal.aborted) {
-        onReady({
-          target,
-          translation,
-          properNouns: names.data?.proper_nouns ?? [],
-        });
-      }
+      const translation = await fetchRecallTranslation({
+        text: target.text,
+        previousText: sentences[target.index - 1]?.text,
+        nextText: sentences[target.index + 1]?.text,
+        translationLanguage,
+        signal: controller.signal,
+      });
+      if (!controller.signal.aborted) onReady({ target, translation });
     } catch {
       if (!controller.signal.aborted) setError(true);
     } finally {

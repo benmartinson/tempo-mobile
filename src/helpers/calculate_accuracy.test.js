@@ -208,7 +208,7 @@ describe("calculateAccuracy - later perfect sequence", () => {
 });
 
 describe("calculateAccuracy - mostly unrelated spoken words with proper nouns", () => {
-  it("should only match sugiere and puden besides proper nouns", () => {
+  it("does not excuse names when the surrounding words are missing or partial", () => {
     const spokenWords = [
       "Eh,",
       "¿cuántos",
@@ -246,11 +246,8 @@ describe("calculateAccuracy - mostly unrelated spoken words with proper nouns", 
     expect(result).toEqual({
       details: [
         {
-          _matchScore: 1,
-          _spokenIndex: 0,
           isProperNoun: true,
-          matched: true,
-          spokenWord: "Aragorn",
+          matched: false,
           targetWord: "Aragorn",
         },
         {
@@ -277,11 +274,8 @@ describe("calculateAccuracy - mostly unrelated spoken words with proper nouns", 
           targetWord: "pero",
         },
         {
-          _matchScore: 1,
-          _spokenIndex: 1,
           isProperNoun: true,
-          matched: true,
-          spokenWord: "Theoden",
+          matched: false,
           targetWord: "Theoden",
         },
         {
@@ -341,16 +335,13 @@ describe("calculateAccuracy - mostly unrelated spoken words with proper nouns", 
           targetWord: "con",
         },
         {
-          _matchScore: 1,
-          _spokenIndex: 5,
           isProperNoun: true,
-          matched: true,
-          spokenWord: "Gondor.",
+          matched: false,
           targetWord: "Gondor.",
         },
       ],
-      matchedWords: 6,
-      percentage: 34,
+      matchedWords: 3,
+      percentage: 16,
       totalWords: 17,
     });
   });
@@ -569,5 +560,60 @@ describe("calculateAccuracy - number word normalization", () => {
 
     expect(result.percentage).toEqual(100);
     expect(result.matchedWords).toEqual(targetWords.length);
+  });
+});
+
+describe("name credit depends on the surrounding words", () => {
+  const target = ["Veo", "María", "corriendo."];
+  test.each([
+    ["veo corriendo", true],
+    ["veo ruido corriendo", true],
+    ["veo ruido", false],
+    ["ruido corriendo", false],
+    ["ve ruido corriendo", false],
+    ["veo ruido corriendoS", false],
+    ["corriendo veo", false],
+    ["María", true],
+  ])("scores the name in %s", (line, expected) => {
+    const result = calculateAccuracy(line.split(" "), target, ["Maria"]);
+    expect(result.details[1].matched).toBe(expected);
+  });
+
+  test("ignores a missing neighbor at a segment edge", () => {
+    expect(
+      calculateAccuracy(["y"], ["José", "y", "Ana"], ["José", "Ana"])
+        .percentage,
+    ).toBe(100);
+  });
+
+  test("a neighboring name needs no match of its own", () => {
+    const result = calculateAccuracy(
+      ["llega"],
+      ["Llega", "Ana", "María", "hoy"],
+      ["Ana", "María"],
+    );
+    expect(result.details.map((d) => d.matched)).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  test("a multi-word name requires both outer words and leaves unrelated occurrences alone", () => {
+    const words = "Sale de Ciudad de México mañana".split(" ");
+    const names = ["Ciudad de México"];
+    const result = calculateAccuracy(["Sale", "de", "mañana"], words, names);
+    expect(result.percentage).toBe(100);
+    expect(result.details.map((d) => d.isProperNoun)).toEqual([
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+    ]);
+    const missing = calculateAccuracy(["Sale", "mañana"], words, names);
+    expect(missing.details.slice(2, 5).every((d) => !d.matched)).toBe(true);
   });
 });
