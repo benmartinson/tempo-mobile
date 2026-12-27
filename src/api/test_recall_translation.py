@@ -12,6 +12,8 @@ with patch.dict(os.environ, {"CLERK_JWKS_URL": "https://example.invalid/jwks"}):
 
 class RecallTranslationTests(unittest.TestCase):
     def setUp(self):
+        chat_stream._translate_recall_segment.cache_clear()
+        self.addCleanup(chat_stream._translate_recall_segment.cache_clear)
         self.client = TestClient(chat_stream.app)
         self.addCleanup(self.client.close)
         overrides = patch.dict(
@@ -31,9 +33,26 @@ class RecallTranslationTests(unittest.TestCase):
         return self.client.post("/recall-translation", json={**self.body, **fields})
 
     def test_auth_required(self):
+        self.choice.message.content = "Cached"
+        self.assertEqual(self.post().status_code, 200)
         del chat_stream.app.dependency_overrides[chat_stream.verify_jwt]
         self.assertEqual(self.post().status_code, 401)
-        self.generate.assert_not_called()
+        self.generate.assert_called_once()
+
+    def test_cache_matches_language_and_both_context_lines_across_users(self):
+        self.choice.message.content = "Cached"
+        fields = {"previous_text": "Antes.", "next_text": "Después."}
+        self.assertEqual(self.post(**fields).json(), {"translation": "Cached"})
+        chat_stream.app.dependency_overrides[chat_stream.verify_jwt] = lambda: "another"
+        self.choice.message.content = "Fresh"
+        self.assertEqual(self.post(**fields).json(), {"translation": "Cached"})
+        self.generate.assert_called_once()
+        for change in (
+            {"language": "en"}, {"previous_text": "Ayer."},
+            {"next_text": "Luego."}, {"text": "Otra frase."},
+        ):
+            self.assertEqual(self.post(**{**fields, **change}).json(), {"translation": "Fresh"})
+        self.assertEqual(self.generate.call_count, 5)
 
     def test_translates_the_whole_segment_in_the_requested_language(self):
         translation = "Nous sommes restés à la maison parce qu’il pleuvait."
@@ -91,3 +110,6 @@ class RecallTranslationTests(unittest.TestCase):
         response = self.post()
         self.assertEqual(response.status_code, 502)
         self.assertNotIn("provider details", response.text)
+        self.generate.side_effect = None
+        self.choice.message.content = "Recovered"
+        self.assertEqual(self.post().json(), {"translation": "Recovered"})

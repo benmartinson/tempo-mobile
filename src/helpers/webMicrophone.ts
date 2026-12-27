@@ -11,7 +11,16 @@ const builtIn = /macbook|imac|mac studio|built[- ]?in|internal mic/i;
 const selectMacMic =
   "Select a Mac microphone in System Settings → Sound → Input, then try again.";
 
+export class SilentMicrophoneError extends Error {
+  constructor(label?: string) {
+    super(
+      `No sound detected from ${label || "the microphone"}. Check your Mac’s input level and try again.`,
+    );
+  }
+}
+
 export function macMicrophoneError(error: unknown) {
+  if (error instanceof SilentMicrophoneError) return error.message;
   if (globalThis.isSecureContext === false) {
     return "Microphone access requires HTTPS or localhost.";
   }
@@ -61,7 +70,9 @@ function release(stream: MediaStream) {
   stream.getTracks().forEach((track) => track.stop());
 }
 
-export async function openWebMicrophone(): Promise<MediaStream> {
+export async function openWebMicrophone(
+  constraints?: MediaTrackConstraints,
+): Promise<MediaStream> {
   const devices = navigator.mediaDevices;
   if (!isMacBrowser) return devices.getUserMedia({ audio: true });
 
@@ -72,7 +83,7 @@ export async function openWebMicrophone(): Promise<MediaStream> {
   if (!input) {
     // Browsers may hide device labels until permission is granted. Recheck
     // while the stream is open, before starting a recorder on any device.
-    const initial = await devices.getUserMedia({ audio: true });
+    const initial = await devices.getUserMedia({ audio: constraints ?? true });
     if (!isPhone(initial)) return initial;
     try {
       input = await list();
@@ -82,7 +93,7 @@ export async function openWebMicrophone(): Promise<MediaStream> {
     if (!input) throw new Error(selectMacMic);
   }
   const stream = await devices.getUserMedia({
-    audio: { deviceId: { exact: input.deviceId } },
+    audio: { ...constraints, deviceId: { exact: input.deviceId } },
   });
   if (isPhone(stream)) {
     release(stream);
@@ -91,12 +102,90 @@ export async function openWebMicrophone(): Promise<MediaStream> {
   return stream;
 }
 
+// A live built-in mic normally has some background signal with processing
+// disabled. Only retry for exact digital zero, never require speech to start.
+async function hasInputSignal(stream: MediaStream, signal: AbortSignal) {
+  if (typeof AudioContext === "undefined") return true;
+  let context: AudioContext | undefined;
+  try {
+    context = new AudioContext();
+    const analyser = context.createAnalyser();
+    context.createMediaStreamSource(stream).connect(analyser);
+    const samples = new Float32Array(analyser.fftSize);
+    for (let i = 0; i < 10 && !signal.aborted; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      if (context.state !== "running") return true;
+      analyser.getFloatTimeDomainData(samples);
+      if (samples.some((sample) => sample !== 0)) return true;
+    }
+    return false;
+  } catch {
+    // This optional check must not prevent capture if Web Audio is blocked.
+    return true;
+  } finally {
+    void context?.close().catch(() => {});
+  }
+}
+
+async function openRecordingInput(signal: AbortSignal): Promise<MediaStream> {
+  // The video is muted during practice. Avoid call-style processing that can
+  // suppress the learner's voice or adjust the Mac's input gain between takes.
+  let label: string | undefined;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (signal.aborted) throw new Error("Recording cancelled");
+    const stream = await openWebMicrophone({
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+    });
+    const [track] = stream.getAudioTracks();
+    // Some devices return a stream before they start delivering samples.
+    for (let i = 0; i < 20 && track?.muted && !signal.aborted; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    // Check the first stream only. The OS may be gating a quiet room to
+    // silence, so allow a live replacement to record and check it on stop.
+    const probe = attempt === 0 && builtIn.test(track?.label ?? "");
+    if (
+      track?.readyState === "live" &&
+      track.enabled &&
+      !track.muted &&
+      !signal.aborted &&
+      (!probe || (await hasInputSignal(stream, signal)))
+    ) {
+      return stream;
+    }
+    label = track?.label;
+    release(stream);
+  }
+  if (signal.aborted) throw new Error("Recording cancelled");
+  throw new SilentMicrophoneError(label);
+}
+
+async function isSilentRecording(blob: Blob): Promise<boolean> {
+  // A nonempty WebM can encode nothing but silence. Check the actual samples
+  // before spending a transcription credit, even if the track reported live.
+  if (typeof OfflineAudioContext === "undefined") return false;
+  try {
+    const context = new OfflineAudioContext(1, 1, 16000);
+    const audio = await context.decodeAudioData(await blob.arrayBuffer());
+    for (let channel = 0; channel < audio.numberOfChannels; channel++) {
+      const samples = audio.getChannelData(channel);
+      if (samples.some((value) => Math.abs(value) > 0.0001)) return false;
+    }
+    return true;
+  } catch {
+    // A browser can support recording a format it cannot decode via Web Audio.
+    return false;
+  }
+}
+
 // Expo Audio's web recorder always opens the default input, even after setInput().
 export async function startMacRecording(
   options: MediaRecorderOptions,
   signal: AbortSignal,
 ) {
-  const stream = await openWebMicrophone();
+  const stream = await openRecordingInput(signal);
   try {
     // The user may have left the video while the permission prompt was open.
     if (signal.aborted) throw new Error("Recording cancelled");
@@ -130,10 +219,11 @@ export async function startMacRecording(
         }
         await stopped;
         if (signal.aborted) return;
-        if (!chunks.length) throw new Error("No microphone audio captured");
-        this.uri = URL.createObjectURL(
-          new Blob(chunks, { type: recorder.mimeType }),
-        );
+        const blob = new Blob(chunks, { type: recorder.mimeType });
+        if (!blob.size || (await isSilentRecording(blob))) {
+          throw new SilentMicrophoneError(stream.getAudioTracks()[0]?.label);
+        }
+        if (!signal.aborted) this.uri = URL.createObjectURL(blob);
       },
     };
   } catch (error) {

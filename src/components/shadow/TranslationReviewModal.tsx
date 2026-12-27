@@ -146,7 +146,6 @@ const TranslationReviewModal: React.FC<TranslationReviewModalProps> = ({
   };
 
   const handleSubmitRecording = () => {
-    setIsTranscribing(true);
     stopRecording(false);
   };
 

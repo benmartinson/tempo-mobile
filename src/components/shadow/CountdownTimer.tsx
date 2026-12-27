@@ -17,6 +17,7 @@ const WEB_PANEL_WIDE_HEADER_BREAKPOINT = 1000;
 
 interface CountdownTimerProps {
   onStartRecording: () => void;
+  recordingReady?: boolean;
   onStopRecording: () => void;
   onTrash?: () => void;
   indicatorOnly?: boolean;
@@ -27,6 +28,7 @@ interface CountdownTimerProps {
 
 const CountdownTimer: React.FC<CountdownTimerProps> = ({
   onStartRecording,
+  recordingReady = true,
   onStopRecording,
   onTrash,
   indicatorOnly = false,
@@ -68,11 +70,10 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
     if (countdown <= 0) {
       // Start recording when countdown reaches 0
       if (!hasStartedRecording.current) {
-        console.log("countdown stopped ", countdown);
         hasStartedRecording.current = true;
         onStartRecording();
-        setPhase("recording");
       }
+      if (recordingReady) setPhase("recording");
       return;
     }
 
@@ -81,10 +82,10 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
     }, 1000);
 
     return () => clearTimeout(timer);
-  }, [countdown, phase, onStartRecording]);
+  }, [countdown, phase, onStartRecording, recordingReady]);
 
   useEffect(() => {
-    if (phase !== "buffer") return;
+    if (phase !== "buffer" || !recordingReady) return;
 
     if (bufferCountdown <= 0) {
       // Stop recording when buffer countdown reaches 0
@@ -102,7 +103,9 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
     }, 1000);
 
     return () => clearTimeout(timer);
-  }, [bufferCountdown, phase]);
+  }, [bufferCountdown, phase, recordingReady]);
+
+  if (!recordingReady) return null;
 
   return (
     <RecordingIndicator

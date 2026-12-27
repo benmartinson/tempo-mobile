@@ -307,6 +307,45 @@ test.each([
   },
 );
 
+test("the practice timer waits for the microphone and only starts it once", () => {
+  const Timer = jest.requireActual("./CountdownTimer").default;
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const start = jest.fn();
+  const stop = jest.fn();
+  const render = (ready) =>
+    act(() =>
+      root.render(
+        <Timer
+          indicatorOnly
+          onStartRecording={start}
+          onStopRecording={stop}
+          recordingReady={ready}
+          maxRecordingDuration={2}
+          bufferDuration={1}
+        />,
+      ),
+    );
+  global.IS_REACT_ACT_ENVIRONMENT = true;
+  jest.useFakeTimers();
+  try {
+    render(false);
+    act(() => jest.advanceTimersByTime(5000));
+    expect(host.textContent).toBe("");
+    render(true);
+    expect(host.textContent).toBe("Recording");
+    expect(start).toHaveBeenCalledTimes(1);
+    act(() => jest.advanceTimersByTime(2000));
+    expect(stop).not.toHaveBeenCalled();
+    act(() => jest.advanceTimersByTime(1000));
+    expect(stop).toHaveBeenCalledTimes(1);
+  } finally {
+    act(() => root.unmount());
+    jest.useRealTimers();
+    delete global.IS_REACT_ACT_ENVIRONMENT;
+  }
+});
+
 describe("recalling a previously shadowed segment", () => {
   let host, root, shadow, next, replay;
   const recallLabel = (distance) =>

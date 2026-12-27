@@ -8,6 +8,7 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import {
   isMacBrowser,
   openWebMicrophone,
+  SilentMicrophoneError,
   startMacRecording,
   macMicrophoneError,
 } from "../helpers/webMicrophone";
@@ -204,8 +205,12 @@ export const useRecording = (
           await recordingRef.current.stop();
           audioUri = recordingRef.current.uri;
         } catch (err) {
-          console.error("Error stopping recording:", err);
-          onErrorRef.current?.("Error stopping recording");
+          if (err instanceof SilentMicrophoneError) {
+            onErrorRef.current?.(err.message);
+          } else {
+            console.error("Error stopping recording:", err);
+            onErrorRef.current?.("Error stopping recording");
+          }
         }
         recordingRef.current = null;
       }

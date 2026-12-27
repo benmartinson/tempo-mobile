@@ -933,7 +933,8 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
     }
     preparingRecording.current = true;
     try {
-      if (!hasPermission && !(await requestPermission())) return;
+      // The Mac recorder requests permission on the stream it actually uses.
+      if (!isMacBrowser && !hasPermission && !(await requestPermission())) return;
       await stopListening();
       pausePlayer();
       mutePlayer();
@@ -1264,6 +1265,7 @@ const ShadowTab: React.FC<ShadowTabProps> = ({
     <View style={isVoiceMode ? styles.countdownTimer : undefined}>
       <CountdownTimer
         onStartRecording={handleActualStartRecording}
+        recordingReady={isRecording}
         onStopRecording={handleSubmitRecording}
         indicatorOnly={!isVoiceMode}
         bufferDuration={PRACTICE_WARNING_SECONDS}

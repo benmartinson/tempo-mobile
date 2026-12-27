@@ -185,7 +185,7 @@ export function useRecallRecording(
   active: boolean,
   startRecording: () => Promise<boolean>,
   stopRecording: (discard: boolean) => Promise<string | null>,
-  setError: (message: string | null) => void,
+  setError: React.Dispatch<React.SetStateAction<string | null>>,
 ) {
   const [seconds, setSeconds] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -227,7 +227,10 @@ export function useRecallRecording(
     try {
       const uri = await stopRecording(discard);
       if (!discard && !uri)
-        setError("No recording was captured. Please try again.");
+        setError(
+          (message) =>
+            message ?? "No recording was captured. Please try again.",
+        );
     } catch {
       setError("Couldn’t finish the recording. Please try again.");
     } finally {
